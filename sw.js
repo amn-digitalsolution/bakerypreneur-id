@@ -1,89 +1,30 @@
-const CACHE_NAME = 'bakery-preneur-v21-1';
-const CORE_ASSETS = [
+const CACHE_NAME = 'bakerycost-pro-v1';
+const ASSETS = [
   './',
   './index.html',
-  './manifest.json'
-];
-const OPTIONAL_ASSETS = [
-  './panduan.html',
+  './manifest.json',
   './icon-192.png',
-  './icon-512.png',
-  'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js'
+  './icon-512.png'
 ];
 
-function isExternalApiRequest(urlObj) {
-  const host = (urlObj.hostname || '').toLowerCase();
-  return (
-    host.endsWith('supabase.co') ||
-    host.endsWith('groq.com') ||
-    host.endsWith('googleapis.com') ||
-    host.endsWith('pollinations.ai') ||
-    host.endsWith('x.ai')
+self.addEventListener('install', (e) => {
+  e.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
   );
-}
-
-self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(CORE_ASSETS);
-      await Promise.allSettled(OPTIONAL_ASSETS.map((url) => cache.add(url)));
-    })
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    )
   );
+  self.clients.claim();
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keyList) => {
-      return Promise.all(
-        keyList.map((key) => {
-          if (key !== CACHE_NAME) {
-            return caches.delete(key);
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-
-self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  let urlObj;
-  try {
-    urlObj = new URL(event.request.url);
-  } catch (e) {
-    return;
-  }
-
-  // Never cache dynamic API / Cloud / AI responses!
-  if (isExternalApiRequest(urlObj)) {
-    return;
-  }
-
-  // Only cache same-origin static assets or the Excel CDN script
-  const isSameOrigin = urlObj.origin === self.location.origin;
-  const isExcelCdn = urlObj.hostname === 'cdn.jsdelivr.net';
-  if (!isSameOrigin && !isExcelCdn) {
-    return;
-  }
-
-  event.respondWith(
-    fetch(event.request, { cache: 'no-store' })
-      .then((networkResponse) => {
-        if (networkResponse && networkResponse.ok) {
-          const clone = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return networkResponse;
-      })
-      .catch(() => {
-        return caches.match(event.request);
-      })
+self.addEventListener('fetch', (e) => {
+  e.respondWith(
+    caches.match(e.request).then((res) => res || fetch(e.request))
   );
 });

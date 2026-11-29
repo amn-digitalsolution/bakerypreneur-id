@@ -1,0 +1,1901 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BakeryCost Pro — Kalkulator HPP & BOP Khusus UMKM Cake & Bakery</title>
+
+    <!-- Google Fonts: Inter & Playfair Display -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        serif: ['"Playfair Display"', 'serif'],
+                    },
+                    colors: {
+                        bakery: {
+                            cream: '#FDF8F3',
+                            surface: '#FFFFFF',
+                            latte: '#F5EBE0',
+                            sand: '#E6D7C8',
+                            espresso: '#4A2C2A',
+                            espressoLight: '#6E4A47',
+                            terracotta: '#C86D51',
+                            terracottaDark: '#AE563B',
+                            caramel: '#D99B52',
+                            sage: '#4F7A65'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #FDF8F3;
+            color: #4A2C2A;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Custom Range Slider */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 8px;
+            background: #E6D7C8;
+            border-radius: 999px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 22px;
+            width: 22px;
+            border-radius: 50%;
+            background: #C86D51;
+            border: 3px solid #FFFFFF;
+            box-shadow: 0 2px 6px rgba(74, 44, 42, 0.35);
+            margin-top: -7px;
+            cursor: pointer;
+        }
+
+        /* Smooth Scroll */
+        html {
+            scroll-behavior: smooth;
+        }
+
+        /* Print / PDF Styles */
+        @media print {
+            body {
+                background: #FFFFFF !important;
+                color: #000000 !important;
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            #print-area {
+                display: block !important;
+                width: 100% !important;
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col pb-24 md:pb-10 font-sans">
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none no-print"></div>
+
+    <!-- ========================================== -->
+    <!-- HEADER & DESKTOP NAVIGATION                -->
+    <!-- ========================================== -->
+    <header class="bg-white/95 backdrop-blur-md border-b border-bakery-sand sticky top-0 z-30 no-print shadow-xs">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <!-- Brand -->
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-bakery-terracotta to-bakery-espresso text-white flex items-center justify-center text-xl shadow-md shrink-0">
+                    🧁
+                </div>
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h1 class="font-serif font-bold text-lg md:text-xl text-bakery-espresso leading-tight">BakeryCost Pro</h1>
+                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-bakery-latte text-bakery-terracotta border border-bakery-sand">Bonus Cake &amp; Bakery Preneur</span>
+                    </div>
+                    <div class="flex items-center gap-2 mt-0.5">
+                        <p class="text-xs text-bakery-espressoLight">Kalkulator HPP &amp; BOP UMKM</p>
+                        <span class="text-bakery-sand">•</span>
+                        <span id="save-status" class="inline-flex items-center gap-1 text-[11px] font-semibold text-bakery-sage">
+                            <span class="w-2 h-2 rounded-full bg-bakery-sage"></span> Tersimpan otomatis
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Header Utility Buttons -->
+            <div class="flex items-center gap-1.5 sm:gap-2">
+                <button onclick="exportBackupJSON()" class="px-2.5 sm:px-3 py-2 rounded-xl bg-bakery-latte hover:bg-bakery-sand text-bakery-espresso text-xs font-bold transition flex items-center gap-1.5" title="Unduh Backup JSON">
+                    <span>💾</span><span class="hidden sm:inline">Backup JSON</span>
+                </button>
+                <label class="px-2.5 sm:px-3 py-2 rounded-xl bg-bakery-latte hover:bg-bakery-sand text-bakery-espresso text-xs font-bold transition flex items-center gap-1.5 cursor-pointer" title="Pulihkan dari Backup JSON">
+                    <span>📂</span><span class="hidden sm:inline">Restore JSON</span>
+                    <input type="file" id="header-restore-input" accept=".json" onchange="importBackupJSON(event)" class="hidden">
+                </label>
+                <button onclick="confirmResetDemo()" class="px-2.5 sm:px-3 py-2 rounded-xl bg-white border border-bakery-sand hover:bg-red-50 hover:border-red-200 text-bakery-espressoLight hover:text-red-700 text-xs font-bold transition flex items-center gap-1.5" title="Reset Data Contoh">
+                    <span>🔄</span><span class="hidden md:inline">Reset Contoh</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Desktop 5 Main Tabs -->
+        <nav class="hidden md:block max-w-6xl mx-auto px-4 border-t border-bakery-latte">
+            <div class="flex items-center gap-1.5 py-2 overflow-x-auto">
+                <button onclick="switchTab('catalog')" id="nav-desk-catalog" class="desk-tab px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shrink-0">
+                    <span>📊</span> Katalog &amp; Ringkasan
+                </button>
+                <button onclick="switchTab('ingredients')" id="nav-desk-ingredients" class="desk-tab px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shrink-0">
+                    <span>🥚</span> Master Bahan Baku
+                </button>
+                <button onclick="switchTab('bop')" id="nav-desk-bop" class="desk-tab px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shrink-0">
+                    <span>⚡</span> Tarif BOP &amp; Tenaga Kerja
+                </button>
+                <button onclick="switchTab('calculator')" id="nav-desk-calculator" class="desk-tab px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shrink-0">
+                    <span>🧮</span> Kalkulator HPP &amp; Harga Jual
+                </button>
+                <button onclick="switchTab('guide')" id="nav-desk-guide" class="desk-tab px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shrink-0">
+                    <span>📖</span> Panduan
+                </button>
+            </div>
+        </nav>
+    </header>
+
+    <!-- ========================================== -->
+    <!-- MAIN CONTENT                               -->
+    <!-- ========================================== -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6 no-print">
+
+        <!-- ========================================== -->
+        <!-- TAB 1: KATALOG & RINGKASAN                 -->
+        <!-- ========================================== -->
+        <section id="tab-catalog" class="tab-section space-y-6">
+            <!-- Hero Banner -->
+            <div class="bg-gradient-to-r from-bakery-espresso to-[#633D3A] rounded-3xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                    <span class="inline-block text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-white/15 text-bakery-latte mb-2">
+                        ✨ Dashboard Produksi &amp; Profit Bakery
+                    </span>
+                    <h2 class="font-serif text-2xl md:text-3xl font-bold">Katalog HPP &amp; Ringkasan Produk</h2>
+                    <p class="text-sm text-bakery-sand mt-1 max-w-2xl">Pantau modal riil per potong, margin keuntungan, serta estimasi laba per batch dari seluruh resep andalan dapur Anda.</p>
+                </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
+                    <button onclick="startNewRecipe()" class="px-5 py-3 rounded-2xl bg-bakery-terracotta hover:bg-bakery-terracottaDark text-white font-bold text-sm shadow-md transition flex items-center gap-2">
+                        <span>➕</span> Hitung Resep Baru
+                    </button>
+                </div>
+            </div>
+
+            <!-- 4 KPI Cards -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+                <div class="bg-white p-4 md:p-5 rounded-2xl border border-bakery-sand shadow-xs">
+                    <div class="flex items-center justify-between text-xs font-bold text-bakery-espressoLight mb-1">
+                        <span>Total Resep Tersimpan</span>
+                        <span class="text-base">📚</span>
+                    </div>
+                    <div id="kpi-total-recipes" class="text-2xl md:text-3xl font-extrabold text-bakery-espresso">0</div>
+                    <div class="text-[11px] text-bakery-espressoLight mt-1">Varian produk di katalog</div>
+                </div>
+
+                <div class="bg-white p-4 md:p-5 rounded-2xl border border-bakery-sand shadow-xs">
+                    <div class="flex items-center justify-between text-xs font-bold text-bakery-espressoLight mb-1">
+                        <span>Rata-rata HPP / pcs</span>
+                        <span class="text-base">🏷️</span>
+                    </div>
+                    <div id="kpi-avg-hpp" class="text-xl md:text-2xl font-extrabold text-bakery-espresso">Rp 0</div>
+                    <div class="text-[11px] text-bakery-espressoLight mt-1">Modal rata-rata per unit</div>
+                </div>
+
+                <div class="bg-white p-4 md:p-5 rounded-2xl border border-bakery-sand shadow-xs">
+                    <div class="flex items-center justify-between text-xs font-bold text-bakery-espressoLight mb-1">
+                        <span>Rata-rata Margin Laba</span>
+                        <span class="text-base">📈</span>
+                    </div>
+                    <div id="kpi-avg-margin" class="text-2xl md:text-3xl font-extrabold text-bakery-sage">0%</div>
+                    <div class="text-[11px] text-bakery-espressoLight mt-1">Persentase laba dari harga jual</div>
+                </div>
+
+                <div class="bg-white p-4 md:p-5 rounded-2xl border border-bakery-sand shadow-xs">
+                    <div class="flex items-center justify-between text-xs font-bold text-bakery-espressoLight mb-1">
+                        <span>Laba Tertinggi / Batch</span>
+                        <span class="text-base">🏆</span>
+                    </div>
+                    <div id="kpi-max-profit" class="text-xl md:text-2xl font-extrabold text-bakery-terracotta">Rp 0</div>
+                    <div id="kpi-max-profit-name" class="text-[11px] text-bakery-espressoLight mt-1 truncate">-</div>
+                </div>
+            </div>
+
+            <!-- Search & Recipe List -->
+            <div class="space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <h3 class="font-serif text-xl font-bold text-bakery-espresso">Daftar Resep Tersimpan</h3>
+                    <div class="relative w-full sm:w-72">
+                        <input type="text" id="catalog-search" oninput="renderCatalog()" placeholder="🔍 Cari nama produk atau kategori..." class="w-full px-4 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm focus:outline-none focus:border-bakery-terracotta">
+                    </div>
+                </div>
+
+                <div id="catalog-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- Rendered via JS -->
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 2: MASTER BAHAN BAKU                   -->
+        <!-- ========================================== -->
+        <section id="tab-ingredients" class="tab-section hidden space-y-6">
+            <div class="bg-white p-5 md:p-6 rounded-3xl border border-bakery-sand shadow-xs space-y-5">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="font-serif text-xl md:text-2xl font-bold text-bakery-espresso">🥚 Master Bahan Baku &amp; Kemasan</h2>
+                        <p class="text-xs text-bakery-espressoLight mt-0.5">Masukkan harga beli kemasan utuh sesuai nota belanja. Sistem otomatis menghitung harga per gram, ml, atau pcs.</p>
+                    </div>
+                </div>
+
+                <!-- Form Tambah / Edit Bahan -->
+                <form id="ingredient-form" onsubmit="saveIngredient(event)" class="bg-bakery-cream p-4 rounded-2xl border border-bakery-sand grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                    <input type="hidden" id="ing-id">
+
+                    <div class="lg:col-span-3">
+                        <label class="block text-xs font-bold text-bakery-espresso mb-1">Nama Bahan *</label>
+                        <input type="text" id="ing-name" required placeholder="Contoh: Butter Anchor" class="w-full px-3 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm focus:outline-none focus:border-bakery-terracotta">
+                    </div>
+
+                    <div class="lg:col-span-2">
+                        <label class="block text-xs font-bold text-bakery-espresso mb-1">Kategori *</label>
+                        <select id="ing-category" class="w-full px-3 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-medium focus:outline-none focus:border-bakery-terracotta">
+                            <option value="Bahan Utama">Bahan Utama</option>
+                            <option value="Topping">Topping</option>
+                            <option value="Kemasan">Kemasan</option>
+                        </select>
+                    </div>
+
+                    <div class="lg:col-span-2">
+                        <label class="block text-xs font-bold text-bakery-espresso mb-1">Harga Beli (Rp) *</label>
+                        <input type="number" id="ing-price" required min="1" placeholder="58000" class="w-full px-3 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-bold focus:outline-none focus:border-bakery-terracotta">
+                    </div>
+
+                    <div class="lg:col-span-2">
+                        <label class="block text-xs font-bold text-bakery-espresso mb-1">Isi/Berat Kemasan *</label>
+                        <input type="number" id="ing-qty" required min="0.1" step="any" placeholder="227" class="w-full px-3 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-bold focus:outline-none focus:border-bakery-terracotta">
+                    </div>
+
+                    <div class="lg:col-span-1">
+                        <label class="block text-xs font-bold text-bakery-espresso mb-1">Satuan</label>
+                        <select id="ing-unit" class="w-full px-2 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-bold focus:outline-none focus:border-bakery-terracotta">
+                            <option value="gr">gr</option>
+                            <option value="ml">ml</option>
+                            <option value="pcs">pcs</option>
+                        </select>
+                    </div>
+
+                    <div class="lg:col-span-2 flex gap-1.5">
+                        <button type="submit" id="ing-submit-btn" class="flex-1 py-2.5 px-3 rounded-xl bg-bakery-terracotta hover:bg-bakery-terracottaDark text-white text-sm font-bold transition shadow-xs">
+                            ➕ Simpan
+                        </button>
+                        <button type="button" id="ing-cancel-btn" onclick="cancelEditIngredient()" class="hidden py-2.5 px-3 rounded-xl bg-white border border-bakery-sand text-bakery-espresso text-xs font-bold">
+                            Batal
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Filter & Search -->
+                <div class="flex flex-col sm:flex-row gap-3 justify-between items-center">
+                    <div class="flex flex-wrap gap-1.5 w-full sm:w-auto">
+                        <button onclick="setIngredientFilter('Semua')" id="filter-ing-Semua" class="ing-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-bakery-espresso text-white">Semua</button>
+                        <button onclick="setIngredientFilter('Bahan Utama')" id="filter-ing-Bahan Utama" class="ing-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-bakery-latte text-bakery-espresso">Bahan Utama</button>
+                        <button onclick="setIngredientFilter('Topping')" id="filter-ing-Topping" class="ing-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-bakery-latte text-bakery-espresso">Topping</button>
+                        <button onclick="setIngredientFilter('Kemasan')" id="filter-ing-Kemasan" class="ing-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-bakery-latte text-bakery-espresso">Kemasan</button>
+                    </div>
+                    <input type="text" id="ing-search" oninput="renderIngredientsTable()" placeholder="🔍 Cari nama bahan..." class="w-full sm:w-64 px-3.5 py-2 rounded-xl bg-bakery-cream border border-bakery-sand text-sm focus:outline-none focus:border-bakery-terracotta">
+                </div>
+
+                <!-- Table -->
+                <div class="overflow-x-auto rounded-2xl border border-bakery-sand">
+                    <table class="w-full text-left border-collapse bg-white text-sm">
+                        <thead class="bg-bakery-latte text-bakery-espresso text-xs uppercase">
+                            <tr>
+                                <th class="py-3 px-4 font-bold">Nama Bahan</th>
+                                <th class="py-3 px-4 font-bold">Kategori</th>
+                                <th class="py-3 px-4 font-bold text-right">Harga Beli</th>
+                                <th class="py-3 px-4 font-bold text-right">Isi Kemasan</th>
+                                <th class="py-3 px-4 font-bold text-right">Harga / Satuan</th>
+                                <th class="py-3 px-4 font-bold text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ingredients-tbody" class="divide-y divide-bakery-latte">
+                            <!-- Rendered via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 3: TARIF BOP & TENAGA KERJA            -->
+        <!-- ========================================== -->
+        <section id="tab-bop" class="tab-section hidden space-y-6">
+            <div class="bg-white p-5 md:p-6 rounded-3xl border border-bakery-sand shadow-xs space-y-6">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-bakery-latte pb-4">
+                    <div>
+                        <h2 class="font-serif text-xl md:text-2xl font-bold text-bakery-espresso">⚡ Tarif BOP &amp; Tenaga Kerja</h2>
+                        <p class="text-xs text-bakery-espressoLight mt-0.5">Hitung biaya pendukung dapur (gas, listrik, sewa, penyusutan, upah) agar tidak diam-diam memakan keuntungan Anda.</p>
+                    </div>
+                    <!-- Mode Switcher -->
+                    <div class="inline-flex p-1 rounded-2xl bg-bakery-latte border border-bakery-sand self-start">
+                        <button onclick="setBOPMode('practical')" id="btn-mode-practical" class="px-4 py-2 rounded-xl text-xs font-bold transition">
+                            Mode Praktis (Per Batch)
+                        </button>
+                        <button onclick="setBOPMode('monthly')" id="btn-mode-monthly" class="px-4 py-2 rounded-xl text-xs font-bold transition">
+                            Mode Bulanan (Terperinci)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- MODE A: PRAKTIS PER BATCH -->
+                <div id="panel-bop-practical" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    <div class="lg:col-span-7 bg-bakery-cream p-5 rounded-2xl border border-bakery-sand space-y-4">
+                        <h3 class="font-bold text-sm text-bakery-espresso">Estimasi Biaya Operasional per 1 Batch Adonan</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Gas LPG &amp; Listrik Oven (Rp/batch)</label>
+                                <input type="number" id="bop-prac-energy" min="0" oninput="saveBOP()" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Air &amp; Sabun Cuci Alat (Rp/batch)</label>
+                                <input type="number" id="bop-prac-water" min="0" oninput="saveBOP()" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Penyusutan Alat / Loyang (Rp/batch)</label>
+                                <input type="number" id="bop-prac-depr" min="0" oninput="saveBOP()" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Upah Tenaga Kerja / Baker (Rp/batch)</label>
+                                <input type="number" id="bop-prac-labor" min="0" oninput="saveBOP()" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                        </div>
+                        <p class="text-[11px] text-bakery-espressoLight bg-white p-3 rounded-xl border border-bakery-sand">
+                            💡 <b>Tips:</b> Walaupun Anda mengerjakan produksi sendiri sebagai pemilik, tetap masukkan nilai upah tenaga kerja Anda sendiri agar bisnis sehat saat berkembang nanti.
+                        </p>
+                    </div>
+
+                    <div class="lg:col-span-5 bg-bakery-espresso text-white p-6 rounded-3xl flex flex-col justify-between space-y-5 shadow-md">
+                        <div>
+                            <span class="text-xs uppercase tracking-wider text-bakery-sand font-semibold">Tarif BOP Aktif (Mode Praktis)</span>
+                            <div id="bop-prac-total" class="text-3xl md:text-4xl font-extrabold mt-2">Rp 0</div>
+                            <span class="text-xs text-bakery-caramel font-semibold">per 1 Batch Produksi</span>
+                            <p class="text-xs text-bakery-latte mt-4 leading-relaxed">
+                                Angka ini otomatis diterapkan di <b>Kalkulator HPP &amp; Harga Jual</b>, lalu dibagi dengan jumlah hasil jadi (Yield) kue Anda.
+                            </p>
+                        </div>
+                        <button onclick="switchTab('calculator')" class="w-full py-3 rounded-2xl bg-bakery-terracotta hover:bg-bakery-terracottaDark text-white font-bold text-xs transition">
+                            🧮 Gunakan di Kalkulator HPP &rarr;
+                        </button>
+                    </div>
+                </div>
+
+                <!-- MODE B: BULANAN TERPERINCI -->
+                <div id="panel-bop-monthly" class="hidden grid-cols-1 lg:grid-cols-12 gap-6">
+                    <div class="lg:col-span-7 bg-bakery-cream p-5 rounded-2xl border border-bakery-sand space-y-4">
+                        <h3 class="font-bold text-sm text-bakery-espresso">Rincian Biaya Tetap Bulanan Dapur</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Sewa Dapur / Tempat (Rp/bln)</label>
+                                <input type="number" id="bop-mon-rent" min="0" oninput="saveBOP()" class="w-full px-3 py-2 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Listrik &amp; Gas Bulanan (Rp/bln)</label>
+                                <input type="number" id="bop-mon-energy" min="0" oninput="saveBOP()" class="w-full px-3 py-2 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Penyusutan Oven/Mixer/Loyang (Rp/bln)</label>
+                                <input type="number" id="bop-mon-depr" min="0" oninput="saveBOP()" class="w-full px-3 py-2 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Gaji Karyawan / Pemilik (Rp/bln)</label>
+                                <input type="number" id="bop-mon-labor" min="0" oninput="saveBOP()" class="w-full px-3 py-2 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block text-xs font-semibold text-bakery-espressoLight mb-1">Internet, Admin &amp; Operasional Lain (Rp/bln)</label>
+                                <input type="number" id="bop-mon-other" min="0" oninput="saveBOP()" class="w-full px-3 py-2 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                        </div>
+                        <div class="pt-3 border-t border-bakery-sand">
+                            <label class="block text-xs font-bold text-bakery-terracotta mb-1">Target Kapasitas Produksi (Jumlah Batch per Bulan) *</label>
+                            <input type="number" id="bop-mon-batches" min="1" oninput="saveBOP()" class="w-full px-3.5 py-2.5 rounded-xl bg-white border-2 border-bakery-terracotta text-sm font-extrabold">
+                            <p class="text-[11px] text-bakery-espressoLight mt-1">Contoh: 4 batch/hari × 25 hari kerja = <b>100 batch/bulan</b>.</p>
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-5 bg-bakery-espresso text-white p-6 rounded-3xl flex flex-col justify-between space-y-5 shadow-md">
+                        <div class="space-y-4">
+                            <div>
+                                <span class="text-xs uppercase tracking-wider text-bakery-sand font-semibold">Total Biaya Bulanan</span>
+                                <div id="bop-mon-total-month" class="text-2xl font-bold text-bakery-caramel mt-1">Rp 0 / bln</div>
+                            </div>
+                            <div class="pt-4 border-t border-white/15">
+                                <span class="text-xs uppercase tracking-wider text-bakery-sand font-semibold">Tarif BOP Aktif (Mode Bulanan)</span>
+                                <div id="bop-mon-per-batch" class="text-3xl md:text-4xl font-extrabold text-white mt-1">Rp 0</div>
+                                <span class="text-xs text-bakery-sand">otomatis per 1 Batch Produksi</span>
+                            </div>
+                        </div>
+                        <button onclick="switchTab('calculator')" class="w-full py-3 rounded-2xl bg-bakery-terracotta hover:bg-bakery-terracottaDark text-white font-bold text-xs transition">
+                            🧮 Gunakan di Kalkulator HPP &rarr;
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 4: KALKULATOR HPP & HARGA JUAL         -->
+        <!-- ========================================== -->
+        <section id="tab-calculator" class="tab-section hidden space-y-6">
+            <!-- Top Action Bar -->
+            <div class="bg-white p-4 rounded-2xl border border-bakery-sand shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <span id="calc-badge" class="text-[11px] font-bold uppercase tracking-wider text-bakery-terracotta">Resep Baru</span>
+                    <h2 class="font-serif text-xl font-bold text-bakery-espresso">🧮 Kalkulator HPP &amp; Simulasi Harga Jual</h2>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="startNewRecipe()" class="px-3 py-2 rounded-xl bg-bakery-latte hover:bg-bakery-sand text-bakery-espresso text-xs font-bold transition">
+                        🔄 Reset Form
+                    </button>
+                    <button onclick="printRecipe(currentRecipe)" class="px-3.5 py-2 rounded-xl bg-bakery-espresso hover:bg-bakery-espressoLight text-white text-xs font-bold transition">
+                        🖨️ Cetak PDF
+                    </button>
+                    <button onclick="saveRecipeToCatalog()" class="px-4 py-2 rounded-xl bg-bakery-terracotta hover:bg-bakery-terracottaDark text-white text-xs font-bold shadow-xs transition">
+                        💾 Simpan ke Katalog
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <!-- KOLOM KIRI: INPUT (7 cols) -->
+                <div class="lg:col-span-7 space-y-5">
+
+                    <!-- 1. Identitas Produk & Yield -->
+                    <div class="bg-white p-5 rounded-3xl border border-bakery-sand shadow-xs space-y-4">
+                        <h3 class="font-bold text-sm text-bakery-espresso flex items-center gap-2 border-b border-bakery-latte pb-2.5">
+                            <span class="w-6 h-6 rounded-full bg-bakery-terracotta text-white text-xs flex items-center justify-center">1</span>
+                            Identitas Produk &amp; Hasil Jadi (Yield)
+                        </h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div class="sm:col-span-2">
+                                <label class="block text-xs font-bold text-bakery-espressoLight mb-1">Nama Produk / Resep *</label>
+                                <input type="text" id="calc-name" oninput="recalc()" placeholder="Contoh: Fudgy Brownies Sekat 20x20" class="w-full px-3.5 py-2.5 rounded-xl bg-bakery-cream border border-bakery-sand text-sm font-semibold focus:outline-none focus:border-bakery-terracotta">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-bakery-espressoLight mb-1">Kategori Produk</label>
+                                <select id="calc-category" onchange="recalc()" class="w-full px-3 py-2.5 rounded-xl bg-bakery-cream border border-bakery-sand text-sm font-medium">
+                                    <option value="Brownies & Cake">Brownies &amp; Cake</option>
+                                    <option value="Cookies & Kue Kering">Cookies &amp; Kue Kering</option>
+                                    <option value="Roti & Pastry">Roti &amp; Pastry</option>
+                                    <option value="Dessert Box">Dessert Box</option>
+                                    <option value="Lainnya">Lainnya</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-bakery-espressoLight mb-1">Hasil Jadi / Batch (Yield) *</label>
+                                <div class="flex">
+                                    <input type="number" id="calc-yield" value="25" min="1" oninput="recalc()" class="w-full px-3 py-2.5 rounded-l-xl bg-bakery-cream border border-bakery-sand text-sm font-bold text-center">
+                                    <select id="calc-unit" onchange="recalc()" class="px-3 py-2.5 rounded-r-xl bg-bakery-latte border border-l-0 border-bakery-sand text-xs font-bold text-bakery-espresso">
+                                        <option value="pcs">pcs</option>
+                                        <option value="box">box</option>
+                                        <option value="loyang">loyang</option>
+                                        <option value="toples">toples</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 2. Komposisi Bahan Baku -->
+                    <div class="bg-white p-5 rounded-3xl border border-bakery-sand shadow-xs space-y-4">
+                        <div class="flex items-center justify-between border-b border-bakery-latte pb-2.5">
+                            <h3 class="font-bold text-sm text-bakery-espresso flex items-center gap-2">
+                                <span class="w-6 h-6 rounded-full bg-bakery-terracotta text-white text-xs flex items-center justify-center">2</span>
+                                Komposisi Bahan Baku (Per Batch)
+                            </h3>
+                            <button onclick="switchTab('ingredients')" class="text-xs font-bold text-bakery-terracotta hover:underline">+ Master Bahan</button>
+                        </div>
+
+                        <!-- Add Ingredient Row -->
+                        <div class="flex flex-col sm:flex-row gap-2 bg-bakery-cream p-3 rounded-2xl border border-bakery-sand">
+                            <select id="calc-ing-select" onchange="updateIngUnitHint()" class="flex-1 px-3 py-2 rounded-xl bg-white border border-bakery-sand text-xs sm:text-sm font-medium"></select>
+                            <div class="flex gap-2">
+                                <div class="relative w-28">
+                                    <input type="number" id="calc-ing-qty" placeholder="Takaran" min="0.1" step="any" class="w-full pl-3 pr-9 py-2 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                                    <span id="calc-ing-unit-hint" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-bakery-espressoLight">gr</span>
+                                </div>
+                                <button onclick="addIngredientRow()" class="px-3.5 py-2 rounded-xl bg-bakery-espresso hover:bg-bakery-espressoLight text-white text-xs font-bold shrink-0">
+                                    ➕ Tambah
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Ingredients Table -->
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left text-xs sm:text-sm">
+                                <thead class="text-[11px] uppercase text-bakery-espressoLight border-b border-bakery-sand">
+                                    <tr>
+                                        <th class="py-2">Bahan Baku</th>
+                                        <th class="py-2 text-right">Takaran</th>
+                                        <th class="py-2 text-right">Subtotal</th>
+                                        <th class="py-2 w-8"></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="calc-ing-tbody" class="divide-y divide-bakery-latte"></tbody>
+                            </table>
+                        </div>
+                        <div class="flex justify-between items-center pt-2 border-t border-bakery-sand text-xs sm:text-sm">
+                            <span class="font-bold text-bakery-espressoLight">Total Bahan Baku (1 Batch):</span>
+                            <span id="calc-sub-ing" class="font-extrabold text-bakery-espresso">Rp 0</span>
+                        </div>
+                    </div>
+
+                    <!-- 3. Kemasan & Tambahan -->
+                    <div class="bg-white p-5 rounded-3xl border border-bakery-sand shadow-xs space-y-4">
+                        <div class="flex items-center justify-between border-b border-bakery-latte pb-2.5">
+                            <h3 class="font-bold text-sm text-bakery-espresso flex items-center gap-2">
+                                <span class="w-6 h-6 rounded-full bg-bakery-terracotta text-white text-xs flex items-center justify-center">3</span>
+                                Kemasan &amp; Tambahan
+                            </h3>
+                            <button onclick="addManualPkgRow()" class="text-xs font-bold bg-bakery-latte hover:bg-bakery-sand text-bakery-espresso px-2.5 py-1 rounded-lg">
+                                ➕ Manual
+                            </button>
+                        </div>
+
+                        <!-- Quick Add from Master Kemasan -->
+                        <div class="flex flex-col sm:flex-row gap-2 bg-bakery-cream p-3 rounded-2xl border border-bakery-sand">
+                            <select id="calc-pkg-select" class="flex-1 px-3 py-2 rounded-xl bg-white border border-bakery-sand text-xs sm:text-sm font-medium"></select>
+                            <div class="flex gap-2">
+                                <select id="calc-pkg-basis" class="px-2.5 py-2 rounded-xl bg-white border border-bakery-sand text-xs font-bold">
+                                    <option value="pcs">per Pcs</option>
+                                    <option value="batch">per Batch</option>
+                                </select>
+                                <button onclick="addMasterPkgRow()" class="px-3.5 py-2 rounded-xl bg-bakery-espresso hover:bg-bakery-espressoLight text-white text-xs font-bold shrink-0">
+                                    ➕ Tambah
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="calc-pkg-list" class="space-y-2"></div>
+
+                        <div class="flex justify-between items-center pt-2 border-t border-bakery-sand text-xs sm:text-sm">
+                            <span class="font-bold text-bakery-espressoLight">Total Kemasan (1 Batch):</span>
+                            <span id="calc-sub-pkg" class="font-extrabold text-bakery-espresso">Rp 0</span>
+                        </div>
+                    </div>
+
+                    <!-- 4. Alokasi BOP & Tenaga Kerja -->
+                    <div class="bg-white p-5 rounded-3xl border border-bakery-sand shadow-xs space-y-3">
+                        <div class="flex items-center justify-between border-b border-bakery-latte pb-2.5">
+                            <h3 class="font-bold text-sm text-bakery-espresso flex items-center gap-2">
+                                <span class="w-6 h-6 rounded-full bg-bakery-terracotta text-white text-xs flex items-center justify-center">4</span>
+                                Alokasi BOP &amp; Tenaga Kerja
+                            </h3>
+                            <button onclick="switchTab('bop')" class="text-xs font-bold text-bakery-terracotta hover:underline">Atur Tarif BOP</button>
+                        </div>
+
+                        <div class="bg-bakery-cream p-3.5 rounded-2xl border border-bakery-sand space-y-3">
+                            <div class="flex items-center justify-between flex-wrap gap-2">
+                                <label class="flex items-center gap-2 text-xs font-bold text-bakery-espresso cursor-pointer">
+                                    <input type="checkbox" id="calc-use-global-bop" checked onchange="toggleManualBOP()" class="w-4 h-4 accent-bakery-terracotta">
+                                    Gunakan Tarif BOP Aktif Otomatis
+                                </label>
+                                <span id="calc-global-bop-text" class="text-xs font-extrabold text-bakery-terracotta">Rp 0 / batch</span>
+                            </div>
+
+                            <div id="calc-manual-bop-wrap" class="hidden pt-2 border-t border-bakery-sand">
+                                <label class="block text-xs font-bold text-bakery-espressoLight mb-1">Input Manual Total BOP &amp; Upah (Rp / batch)</label>
+                                <input type="number" id="calc-manual-bop" value="40000" min="0" oninput="recalc()" class="w-full px-3.5 py-2 rounded-xl bg-white border border-bakery-sand text-sm font-bold">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- KOLOM KANAN: RINGKASAN & SIMULASI (5 cols) -->
+                <div class="lg:col-span-5">
+                    <div class="sticky top-28 space-y-4">
+
+                        <!-- Kartu HPP & Grafik Proporsi Biaya -->
+                        <div class="bg-bakery-espresso text-white p-6 rounded-3xl shadow-xl space-y-4">
+                            <div class="flex justify-between items-start gap-2">
+                                <div>
+                                    <span class="text-[11px] uppercase tracking-wider text-bakery-sand font-semibold">HPP Riil per <span class="lbl-unit">pcs</span></span>
+                                    <div id="res-hpp-unit" class="text-3xl sm:text-4xl font-extrabold mt-0.5">Rp 0</div>
+                                </div>
+                                <div class="text-right">
+                                    <span class="text-[11px] text-bakery-sand block">Total Modal 1 Batch</span>
+                                    <span id="res-total-batch" class="text-base font-bold text-bakery-caramel">Rp 0</span>
+                                </div>
+                            </div>
+
+                            <!-- Stacked Bar Chart Proporsi Biaya -->
+                            <div class="space-y-2 pt-2 border-t border-white/15">
+                                <div class="flex justify-between text-[11px] text-bakery-latte font-semibold">
+                                    <span>Grafik Proporsi Biaya</span>
+                                    <span>100% Modal</span>
+                                </div>
+                                <div class="w-full h-4 rounded-full overflow-hidden flex bg-white/10">
+                                    <div id="bar-ing" style="width: 33%" class="bg-bakery-terracotta transition-all duration-300" title="Bahan Baku"></div>
+                                    <div id="bar-pkg" style="width: 33%" class="bg-bakery-caramel transition-all duration-300" title="Kemasan"></div>
+                                    <div id="bar-bop" style="width: 34%" class="bg-bakery-sage transition-all duration-300" title="BOP & Tenaga"></div>
+                                </div>
+                                <div class="grid grid-cols-3 gap-2 text-[11px] pt-1">
+                                    <div class="bg-white/10 p-2 rounded-xl">
+                                        <div class="flex items-center gap-1 text-bakery-sand"><span class="w-2 h-2 rounded-full bg-bakery-terracotta"></span>Bahan</div>
+                                        <div id="res-ing-unit" class="font-bold text-white mt-0.5">Rp 0</div>
+                                        <div id="res-ing-pct" class="text-[10px] text-bakery-caramel">0%</div>
+                                    </div>
+                                    <div class="bg-white/10 p-2 rounded-xl">
+                                        <div class="flex items-center gap-1 text-bakery-sand"><span class="w-2 h-2 rounded-full bg-bakery-caramel"></span>Kemasan</div>
+                                        <div id="res-pkg-unit" class="font-bold text-white mt-0.5">Rp 0</div>
+                                        <div id="res-pkg-pct" class="text-[10px] text-bakery-caramel">0%</div>
+                                    </div>
+                                    <div class="bg-white/10 p-2 rounded-xl">
+                                        <div class="flex items-center gap-1 text-bakery-sand"><span class="w-2 h-2 rounded-full bg-bakery-sage"></span>BOP</div>
+                                        <div id="res-bop-unit" class="font-bold text-white mt-0.5">Rp 0</div>
+                                        <div id="res-bop-pct" class="text-[10px] text-bakery-caramel">0%</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Simulasi Harga Jual -->
+                        <div class="bg-white p-5 rounded-3xl border border-bakery-sand shadow-xs space-y-4">
+                            <div class="flex items-center justify-between">
+                                <h3 class="font-bold text-sm text-bakery-espresso">🎯 Simulasi Harga Jual &amp; Profit</h3>
+                                <span id="res-markup-badge" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-bakery-latte text-bakery-espresso">Markup 0%</span>
+                            </div>
+
+                            <!-- Slider Target Margin (%) -->
+                            <div class="bg-bakery-cream p-3.5 rounded-2xl border border-bakery-sand space-y-2">
+                                <div class="flex justify-between items-center">
+                                    <label class="text-xs font-bold text-bakery-espressoLight">Target Margin Laba (%)</label>
+                                    <div class="flex items-center gap-1">
+                                        <input type="number" id="calc-margin-input" min="5" max="85" value="40" oninput="syncMargin('input')" class="w-16 px-2 py-1 rounded-lg bg-white border border-bakery-sand text-right text-xs font-extrabold text-bakery-terracotta">
+                                        <span class="text-xs font-bold text-bakery-terracotta">%</span>
+                                    </div>
+                                </div>
+                                <input type="range" id="calc-margin-slider" min="5" max="80" step="1" value="40" oninput="syncMargin('slider')" class="w-full">
+                                <div class="flex justify-between text-[10px] text-bakery-espressoLight">
+                                    <span>15% (Grosir)</span>
+                                    <span>40% (Ideal UMKM)</span>
+                                    <span>65%+ (Premium)</span>
+                                </div>
+                            </div>
+
+                            <!-- Toggle Harga Cantik -->
+                            <div class="flex items-center justify-between gap-2 bg-bakery-latte/60 p-3 rounded-2xl border border-bakery-sand">
+                                <label class="flex items-center gap-2 text-xs font-bold text-bakery-espresso cursor-pointer">
+                                    <input type="checkbox" id="calc-pretty-toggle" checked onchange="recalc()" class="w-4 h-4 accent-bakery-terracotta">
+                                    Aktifkan Harga Cantik
+                                </label>
+                                <select id="calc-pretty-step" onchange="recalc()" class="px-2.5 py-1 rounded-lg bg-white border border-bakery-sand text-xs font-bold text-bakery-espresso">
+                                    <option value="500">Kelipatan Rp 500</option>
+                                    <option value="1000">Kelipatan Rp 1.000</option>
+                                </select>
+                            </div>
+
+                            <!-- Harga Jual Rekomendasi -->
+                            <div class="p-4 rounded-2xl bg-bakery-cream border-2 border-bakery-terracotta flex items-center justify-between">
+                                <div>
+                                    <span class="text-[11px] font-bold uppercase text-bakery-terracotta block">Harga Jual Rekomendasi</span>
+                                    <div id="res-sell-price" class="text-2xl font-extrabold text-bakery-espresso mt-0.5">Rp 0</div>
+                                </div>
+                                <div class="text-right text-xs">
+                                    <span class="text-bakery-espressoLight block">Margin Aktual</span>
+                                    <span id="res-actual-margin" class="font-extrabold text-bakery-sage text-base">0%</span>
+                                </div>
+                            </div>
+
+                            <!-- Laba & BEP -->
+                            <div class="bg-bakery-sage/10 border border-bakery-sage/30 rounded-2xl p-4 space-y-2 text-xs sm:text-sm">
+                                <div class="flex justify-between">
+                                    <span class="text-bakery-espresso">Laba Bersih per <span class="lbl-unit">pcs</span>:</span>
+                                    <span id="res-profit-unit" class="font-extrabold text-bakery-sage">Rp 0</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-bakery-espresso">Laba Bersih per Batch:</span>
+                                    <span id="res-profit-batch" class="font-extrabold text-bakery-sage text-base">Rp 0</span>
+                                </div>
+                                <div class="pt-2 border-t border-bakery-sage/20 flex justify-between items-center text-xs">
+                                    <span class="text-bakery-espressoLight font-semibold">Titik Impas / BEP (Balik Modal):</span>
+                                    <span id="res-bep" class="font-extrabold text-bakery-espresso">0 pcs</span>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 5: PANDUAN LENGKAP                     -->
+        <!-- ========================================== -->
+        <section id="tab-guide" class="tab-section hidden space-y-6">
+            <!-- Header Pusat Bantuan & Tombol Aksi Cepat -->
+            <div class="bg-gradient-to-r from-bakery-espresso to-[#633D3A] rounded-3xl p-6 text-white shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                    <span class="inline-block text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-white/15 text-bakery-latte mb-2">
+                        📖 Pusat Bantuan &amp; Buku Saku UMKM
+                    </span>
+                    <h2 class="font-serif text-2xl md:text-3xl font-bold">Panduan Lengkap BakeryCost Pro</h2>
+                    <p class="text-sm text-bakery-sand mt-1 max-w-2xl">Pelajari alur perhitungan modal anti-boncos, kamus istilah bakery, fungsi setiap ikon, serta cara mengamankan data resep Anda.</p>
+                </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
+                    <a href="panduan_bakerycost_pro.pdf" download class="px-4 py-2.5 rounded-xl bg-white text-bakery-espresso hover:bg-bakery-latte text-xs font-bold transition flex items-center gap-2 shadow-sm">
+                        <span>⬇️</span> Unduh Panduan (PDF)
+                    </a>
+                    <button onclick="downloadOfflineHTML()" class="px-4 py-2.5 rounded-xl bg-bakery-terracotta hover:bg-bakery-terracottaDark text-white text-xs font-bold transition flex items-center gap-2 shadow-sm">
+                        <span>💾</span> Simpan Aplikasi Offline (.html)
+                    </button>
+                </div>
+            </div>
+
+            <!-- Bilah Navigasi Lompat Cepat (Pill Tabs) -->
+            <div class="flex flex-wrap gap-2 bg-white p-2.5 rounded-2xl border border-bakery-sand shadow-xs sticky top-24 z-20">
+                <a href="#guide-sec-1" class="px-3.5 py-2 rounded-xl bg-bakery-cream hover:bg-bakery-latte text-bakery-espresso text-xs font-bold transition">1. Alur Kerja 3 Langkah</a>
+                <a href="#guide-sec-2" class="px-3.5 py-2 rounded-xl bg-bakery-cream hover:bg-bakery-latte text-bakery-espresso text-xs font-bold transition">2. Kamus Istilah Bakery</a>
+                <a href="#guide-sec-3" class="px-3.5 py-2 rounded-xl bg-bakery-cream hover:bg-bakery-latte text-bakery-espresso text-xs font-bold transition">3. Panduan Ikon &amp; Tombol</a>
+                <a href="#guide-sec-4" class="px-3.5 py-2 rounded-xl bg-bakery-cream hover:bg-bakery-latte text-bakery-espresso text-xs font-bold transition">4. Tips Anti-Boncos &amp; Backup</a>
+            </div>
+
+            <!-- Bagian 1: Mengenal Aplikasi & Alur Kerja 3 Langkah -->
+            <div id="guide-sec-1" class="bg-white p-6 rounded-3xl border border-bakery-sand shadow-xs space-y-5 scroll-mt-40">
+                <div>
+                    <h3 class="font-serif text-xl font-bold text-bakery-espresso">1. Mengenal Aplikasi &amp; Alur Kerja 3 Langkah</h3>
+                    <p class="text-sm text-bakery-espressoLight mt-1 leading-relaxed">
+                        Berbeda dengan <b>Aplikasi Keuangan Akuntansi</b> yang mencatat keluar-masuk kas harian dan laporan laba rugi bulanan, <b>BakeryCost Pro</b> berfokus khusus di <b>dapur produksi</b> untuk memastikan setiap resep memiliki perhitungan modal riil (HPP &amp; BOP) dan harga jual yang menguntungkan sebelum dijual ke pelanggan.
+                    </p>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="bg-bakery-cream p-5 rounded-2xl border border-bakery-sand flex flex-col justify-between space-y-4">
+                        <div>
+                            <div class="w-9 h-9 rounded-xl bg-bakery-espresso text-white font-extrabold flex items-center justify-center mb-3">1</div>
+                            <h4 class="font-bold text-bakery-espresso">Isi Master Bahan Baku</h4>
+                            <p class="text-xs text-bakery-espressoLight mt-1.5 leading-relaxed">Masukkan harga beli bahan utuh sesuai nota toko (misal: Tepung Rp 14.000 isi 1000 gr). Aplikasi otomatis menghitung harga per gram/ml/pcs.</p>
+                        </div>
+                        <button onclick="switchTab('ingredients')" class="w-full py-2.5 rounded-xl bg-white border border-bakery-sand hover:border-bakery-terracotta text-bakery-terracotta text-xs font-bold transition">
+                            🥚 Buka Master Bahan &rarr;
+                        </button>
+                    </div>
+
+                    <div class="bg-bakery-cream p-5 rounded-2xl border border-bakery-sand flex flex-col justify-between space-y-4">
+                        <div>
+                            <div class="w-9 h-9 rounded-xl bg-bakery-espresso text-white font-extrabold flex items-center justify-center mb-3">2</div>
+                            <h4 class="font-bold text-bakery-espresso">Atur Tarif BOP &amp; Upah</h4>
+                            <p class="text-xs text-bakery-espressoLight mt-1.5 leading-relaxed">Pilih Mode Praktis (estimasi gas, listrik &amp; upah per batch) atau Mode Bulanan (tagihan bulanan dibagi target batch) agar biaya dapur tidak memakan laba.</p>
+                        </div>
+                        <button onclick="switchTab('bop')" class="w-full py-2.5 rounded-xl bg-white border border-bakery-sand hover:border-bakery-terracotta text-bakery-terracotta text-xs font-bold transition">
+                            ⚡ Buka Tarif BOP &rarr;
+                        </button>
+                    </div>
+
+                    <div class="bg-bakery-cream p-5 rounded-2xl border border-bakery-sand flex flex-col justify-between space-y-4">
+                        <div>
+                            <div class="w-9 h-9 rounded-xl bg-bakery-espresso text-white font-extrabold flex items-center justify-center mb-3">3</div>
+                            <h4 class="font-bold text-bakery-espresso">Hitung Resep &amp; Harga Jual</h4>
+                            <p class="text-xs text-bakery-espressoLight mt-1.5 leading-relaxed">Pilih bahan sesuai takaran resep, tambahkan kemasan, lalu geser slider target margin untuk melihat Harga Cantik, Laba, dan Titik Impas (BEP).</p>
+                        </div>
+                        <button onclick="switchTab('calculator')" class="w-full py-2.5 rounded-xl bg-bakery-terracotta hover:bg-bakery-terracottaDark text-white text-xs font-bold transition">
+                            🧮 Buka Kalkulator &rarr;
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bagian 2: Kamus Istilah UMKM Bakery (Accordion) -->
+            <div id="guide-sec-2" class="bg-white p-6 rounded-3xl border border-bakery-sand shadow-xs space-y-4 scroll-mt-40">
+                <div>
+                    <h3 class="font-serif text-xl font-bold text-bakery-espresso">2. Kamus Istilah UMKM Bakery</h3>
+                    <p class="text-xs text-bakery-espressoLight mt-0.5">Klik setiap istilah di bawah ini untuk melihat penjelasan sederhana beserta contoh angkanya.</p>
+                </div>
+
+                <div class="space-y-2.5">
+                    <details class="group bg-bakery-cream rounded-2xl border border-bakery-sand p-4" open>
+                        <summary class="font-bold text-sm text-bakery-espresso cursor-pointer flex justify-between items-center list-none">
+                            <span>🏷️ HPP (Harga Pokok Produksi)</span>
+                            <span class="text-bakery-terracotta group-open:rotate-180 transition">▼</span>
+                        </summary>
+                        <p class="text-xs text-bakery-espressoLight mt-2.5 leading-relaxed">
+                            <b>Pengertian:</b> Total modal murni untuk membuat 1 pcs/box kue sampai siap dijual (Bahan Baku + Kemasan + BOP &amp; Tenaga Kerja).<br>
+                            <b>Contoh:</b> Total modal 1 loyang brownies (isi 25 potong) adalah Rp 100.000. Maka HPP per potong = Rp 100.000 ÷ 25 = <b>Rp 4.000/pcs</b>.
+                        </p>
+                    </details>
+
+                    <details class="group bg-bakery-cream rounded-2xl border border-bakery-sand p-4">
+                        <summary class="font-bold text-sm text-bakery-espresso cursor-pointer flex justify-between items-center list-none">
+                            <span>⚡ BOP (Biaya Overhead Pabrik)</span>
+                            <span class="text-bakery-terracotta group-open:rotate-180 transition">▼</span>
+                        </summary>
+                        <p class="text-xs text-bakery-espressoLight mt-2.5 leading-relaxed">
+                            <b>Pengertian:</b> Biaya pendukung dapur yang tidak berbentuk bahan kue, tetapi wajib keluar saat produksi. Contoh: Gas LPG, listrik oven &amp; mixer, sabun cuci loyang, sewa dapur, dan penyusutan alat.<br>
+                            <b>Contoh:</b> Jika biaya gas, listrik, penyusutan, dan upah baker per 1 kali panggang Rp 40.000 untuk 25 potong kue, maka tiap potong menanggung BOP sebesar <b>Rp 1.600</b>.
+                        </p>
+                    </details>
+
+                    <details class="group bg-bakery-cream rounded-2xl border border-bakery-sand p-4">
+                        <summary class="font-bold text-sm text-bakery-espresso cursor-pointer flex justify-between items-center list-none">
+                            <span>🥣 Batch &amp; Yield (Hasil Produksi)</span>
+                            <span class="text-bakery-terracotta group-open:rotate-180 transition">▼</span>
+                        </summary>
+                        <p class="text-xs text-bakery-espressoLight mt-2.5 leading-relaxed">
+                            <b>Batch</b> adalah 1 kali proses pembuatan adonan resep. <b>Yield</b> adalah jumlah produk jadi yang dihasilkan dari 1 batch tersebut.<br>
+                            <b>Contoh:</b> 1 resep Soft Cookies (1 Batch) menghasilkan 12 keping cookies siap jual. Maka Yield-nya adalah <b>12 pcs</b>.
+                        </p>
+                    </details>
+
+                    <details class="group bg-bakery-cream rounded-2xl border border-bakery-sand p-4">
+                        <summary class="font-bold text-sm text-bakery-espresso cursor-pointer flex justify-between items-center list-none">
+                            <span>📊 Perbedaan Markup (%) vs Margin (%) — Jangan Salah Hitung!</span>
+                            <span class="text-bakery-terracotta group-open:rotate-180 transition">▼</span>
+                        </summary>
+                        <div class="text-xs text-bakery-espressoLight mt-2.5 leading-relaxed space-y-1.5">
+                            <p><b>Margin</b> dihitung dari <i>Harga Jual</i>, sedangkan <b>Markup</b> dihitung dari <i>Modal (HPP)</i>.</p>
+                            <div class="bg-white p-3 rounded-xl border border-bakery-sand text-bakery-espresso">
+                                <b>Ilustrasi Nyata:</b> HPP Kue = <b>Rp 6.000</b>, Harga Jual = <b>Rp 10.000</b> (Laba = Rp 4.000).<br>
+                                • <b>Margin Laba:</b> Rp 4.000 ÷ Rp 10.000 = <b>40%</b> (dari uang penjualan yang masuk).<br>
+                                • <b>Markup:</b> Rp 4.000 ÷ Rp 6.000 = <b>66,7%</b> (kenaikan dari modal).
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="group bg-bakery-cream rounded-2xl border border-bakery-sand p-4">
+                        <summary class="font-bold text-sm text-bakery-espresso cursor-pointer flex justify-between items-center list-none">
+                            <span>🎯 BEP (Break Even Point / Titik Impas)</span>
+                            <span class="text-bakery-terracotta group-open:rotate-180 transition">▼</span>
+                        </summary>
+                        <p class="text-xs text-bakery-espressoLight mt-2.5 leading-relaxed">
+                            <b>Pengertian:</b> Jumlah minimal kue yang harus laku terjual dari 1 batch agar uang modal Anda kembali 100%.<br>
+                            <b>Contoh:</b> Modal 1 batch Rp 120.000, harga jual Rp 10.000/pcs. Maka BEP = <b>12 pcs</b>. Penjualan kue ke-13 dan seterusnya adalah keuntungan bersih Anda.
+                        </p>
+                    </details>
+
+                    <details class="group bg-bakery-cream rounded-2xl border border-bakery-sand p-4">
+                        <summary class="font-bold text-sm text-bakery-espresso cursor-pointer flex justify-between items-center list-none">
+                            <span>✨ Harga Cantik</span>
+                            <span class="text-bakery-terracotta group-open:rotate-180 transition">▼</span>
+                        </summary>
+                        <p class="text-xs text-bakery-espressoLight mt-2.5 leading-relaxed">
+                            <b>Pengertian:</b> Pembulatan otomatis harga jual ke atas menuju kelipatan Rp 500 atau Rp 1.000 terdekat agar mudah saat transaksi dan kembalian.<br>
+                            <b>Contoh:</b> Hasil hitungan rumus Rp 6.320 otomatis dibulatkan menjadi <b>Rp 6.500</b> (kelipatan 500) atau <b>Rp 7.000</b> (kelipatan 1.000).
+                        </p>
+                    </details>
+                </div>
+            </div>
+
+            <!-- Bagian 3: Panduan Ikon, Menu & Tombol Aplikasi -->
+            <div id="guide-sec-3" class="bg-white p-6 rounded-3xl border border-bakery-sand shadow-xs space-y-4 scroll-mt-40">
+                <h3 class="font-serif text-xl font-bold text-bakery-espresso">3. Panduan Ikon, Menu &amp; Tombol Aplikasi</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">📊</span>
+                        <div><b class="text-bakery-espresso">Katalog &amp; Ringkasan</b><p class="text-bakery-espressoLight mt-0.5">Melihat 4 kartu KPI utama dan daftar seluruh resep yang sudah disimpan.</p></div>
+                    </div>
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">🥚</span>
+                        <div><b class="text-bakery-espresso">Master Bahan Baku</b><p class="text-bakery-espressoLight mt-0.5">Mengelola daftar harga beli bahan utama, topping, dan kemasan.</p></div>
+                    </div>
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">⚡</span>
+                        <div><b class="text-bakery-espresso">Tarif BOP &amp; Tenaga Kerja</b><p class="text-bakery-espressoLight mt-0.5">Mengatur tarif gas, listrik, sewa, penyusutan alat, dan upah per batch.</p></div>
+                    </div>
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">🧮</span>
+                        <div><b class="text-bakery-espresso">Kalkulator HPP &amp; Harga Jual</b><p class="text-bakery-espressoLight mt-0.5">Merakit takaran resep, melihat grafik biaya, simulasi margin, dan BEP.</p></div>
+                    </div>
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">🖨️</span>
+                        <div><b class="text-bakery-espresso">Cetak PDF</b><p class="text-bakery-espressoLight mt-0.5">Mencetak kartu rincian HPP &amp; harga jual resep ke printer atau simpan sebagai PDF.</p></div>
+                    </div>
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">💾 / 📂</span>
+                        <div><b class="text-bakery-espresso">Backup &amp; Restore JSON</b><p class="text-bakery-espressoLight mt-0.5">Mengunduh seluruh data ke file cadangan (.json) dan memulihkannya kapan saja.</p></div>
+                    </div>
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">➕ / 🗑️</span>
+                        <div><b class="text-bakery-espresso">Tambah &amp; Hapus</b><p class="text-bakery-espressoLight mt-0.5">Menambah baris bahan/kemasan/resep baru atau menghapus item yang tidak diperlukan.</p></div>
+                    </div>
+                    <div class="flex items-start gap-3 p-3 rounded-2xl bg-bakery-cream border border-bakery-sand">
+                        <span class="text-xl shrink-0">📖</span>
+                        <div><b class="text-bakery-espresso">Panduan</b><p class="text-bakery-espressoLight mt-0.5">Pusat bantuan terintegrasi, kamus istilah, serta tombol unduh PDF &amp; aplikasi offline.</p></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bagian 4: Tips Anti-Boncos & Keamanan Data -->
+            <div id="guide-sec-4" class="bg-white p-6 rounded-3xl border border-bakery-sand shadow-xs space-y-4 scroll-mt-40">
+                <h3 class="font-serif text-xl font-bold text-bakery-espresso">4. Tips Anti-Boncos &amp; Keamanan Data</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed">
+                    <div class="bg-bakery-cream p-4 rounded-2xl border border-bakery-sand space-y-2">
+                        <h4 class="font-bold text-sm text-bakery-terracotta">💡 3 Tips Penentuan Harga Anti-Boncos</h4>
+                        <ul class="list-disc pl-4 space-y-1.5 text-bakery-espressoLight">
+                            <li><b>Perhitungkan Susut Bahan:</b> Saat mengaduk adonan atau memotong kue, biasanya ada sisa 3–5% yang menempel di mangkuk. Jaga margin minimal <b>35%–45%</b> agar tetap aman.</li>
+                            <li><b>Gaji Pemilik Sendiri:</b> Jangan menganggap tenaga Anda gratis. Masukkan upah baker di menu Tarif BOP agar saat suatu hari merekrut karyawan, harga jual Anda tidak perlu melonjak drastis.</li>
+                            <li><b>Cek Harga Bahan Berkala:</b> Jika harga telur, mentega, atau cokelat naik, cukup ubah 1 kali di <i>Master Bahan Baku</i>, maka seluruh HPP resep di katalog otomatis ter-update.</li>
+                        </ul>
+                    </div>
+
+                    <div class="bg-bakery-cream p-4 rounded-2xl border border-bakery-sand space-y-2">
+                        <h4 class="font-bold text-sm text-bakery-sage">🛡️ Keamanan Data &amp; Backup Rutin</h4>
+                        <p class="text-bakery-espressoLight">
+                            Seluruh resep rahasia dapur Anda tersimpan <b>100% pribadi di memori browser (localStorage)</b> perangkat Anda sendiri—tanpa server luar dan bisa dipakai tanpa internet.
+                        </p>
+                        <p class="text-bakery-espressoLight">
+                            Agar data tidak hilang saat Anda berganti HP atau membersihkan cache browser, klik tombol <b>💾 Backup JSON</b> di pojok kanan atas seminggu sekali dan simpan filenya di Google Drive atau WhatsApp pribadi Anda.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ========================================== -->
+    <!-- MOBILE BOTTOM NAVIGATION                   -->
+    <!-- ========================================== -->
+    <nav class="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-bakery-sand z-30 flex justify-around py-1.5 px-1 shadow-lg no-print">
+        <button onclick="switchTab('catalog')" id="nav-mob-catalog" class="mob-tab flex flex-col items-center justify-center p-1.5 rounded-xl text-[10px] w-1/5">
+            <span class="text-lg leading-none mb-1">📊</span><span>Katalog</span>
+        </button>
+        <button onclick="switchTab('ingredients')" id="nav-mob-ingredients" class="mob-tab flex flex-col items-center justify-center p-1.5 rounded-xl text-[10px] w-1/5">
+            <span class="text-lg leading-none mb-1">🥚</span><span>Bahan</span>
+        </button>
+        <button onclick="switchTab('bop')" id="nav-mob-bop" class="mob-tab flex flex-col items-center justify-center p-1.5 rounded-xl text-[10px] w-1/5">
+            <span class="text-lg leading-none mb-1">⚡</span><span>BOP</span>
+        </button>
+        <button onclick="switchTab('calculator')" id="nav-mob-calculator" class="mob-tab flex flex-col items-center justify-center p-1.5 rounded-xl text-[10px] w-1/5">
+            <span class="text-lg leading-none mb-1">🧮</span><span>Hitung</span>
+        </button>
+        <button onclick="switchTab('guide')" id="nav-mob-guide" class="mob-tab flex flex-col items-center justify-center p-1.5 rounded-xl text-[10px] w-1/5">
+            <span class="text-lg leading-none mb-1">📖</span><span>Panduan</span>
+        </button>
+    </nav>
+
+    <!-- ========================================== -->
+    <!-- PRINT AREA (PDF SUMMARY)                   -->
+    <!-- ========================================== -->
+    <div id="print-area" class="hidden max-w-3xl mx-auto p-6 bg-white text-black">
+        <div class="border-b-2 border-black pb-3 mb-5 flex justify-between items-end">
+            <div>
+                <h1 class="text-xl font-bold uppercase">Kartu Rincian HPP &amp; Harga Jual</h1>
+                <p class="text-xs text-gray-600">BakeryCost Pro — Bonus Eksklusif Cake &amp; Bakery Preneur</p>
+            </div>
+            <div id="print-date" class="text-xs text-gray-600"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 bg-gray-50 border border-gray-300 p-3 rounded mb-5 text-sm">
+            <div>
+                <span class="text-xs text-gray-500 block">Nama Produk / Resep</span>
+                <b id="print-name" class="text-base"></b>
+            </div>
+            <div class="text-right">
+                <span class="text-xs text-gray-500 block">Kategori &amp; Yield</span>
+                <b id="print-yield" class="text-base"></b>
+            </div>
+        </div>
+
+        <h3 class="font-bold text-xs uppercase mb-1.5">1. Komposisi Bahan Baku (Per Batch)</h3>
+        <table class="w-full text-xs border-collapse border border-gray-300 mb-5">
+            <thead class="bg-gray-100">
+                <tr>
+                    <th class="border border-gray-300 p-2 text-left">Nama Bahan</th>
+                    <th class="border border-gray-300 p-2 text-right">Takaran</th>
+                    <th class="border border-gray-300 p-2 text-right">Harga Satuan</th>
+                    <th class="border border-gray-300 p-2 text-right">Subtotal</th>
+                </tr>
+            </thead>
+            <tbody id="print-ing-body"></tbody>
+        </table>
+
+        <div class="grid grid-cols-2 gap-5 mb-5">
+            <div>
+                <h3 class="font-bold text-xs uppercase mb-1.5">2. Rincian Kemasan</h3>
+                <table class="w-full text-xs border-collapse border border-gray-300">
+                    <tbody id="print-pkg-body"></tbody>
+                </table>
+            </div>
+            <div>
+                <h3 class="font-bold text-xs uppercase mb-1.5">3. Rekapitulasi HPP &amp; Laba</h3>
+                <table class="w-full text-xs border-collapse border border-gray-300">
+                    <tbody id="print-sum-body"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <p class="text-center text-[11px] text-gray-500 pt-4 border-t border-gray-300">
+            Dicetak dari Aplikasi BakeryCost Pro — Kalkulator HPP &amp; BOP UMKM Cake &amp; Bakery
+        </p>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- CUSTOM CONFIRMATION MODAL                  -->
+    <!-- ========================================== -->
+    <div id="confirm-modal" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-bakery-sand text-center space-y-4">
+            <div class="text-3xl">⚠️</div>
+            <h3 id="confirm-title" class="font-bold text-lg text-bakery-espresso">Konfirmasi</h3>
+            <p id="confirm-msg" class="text-xs text-bakery-espressoLight leading-relaxed"></p>
+            <div class="flex gap-2 pt-2">
+                <button onclick="closeConfirm()" class="flex-1 py-2.5 rounded-xl bg-bakery-latte text-bakery-espresso text-xs font-bold">Batal</button>
+                <button id="confirm-ok-btn" class="flex-1 py-2.5 rounded-xl bg-red-600 text-white text-xs font-bold">Ya, Lanjutkan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- JAVASCRIPT LOGIC                           -->
+    <!-- ========================================== -->
+    <script>
+        const STORAGE_KEY = 'bakerycost_pro_v2_data';
+
+        // 12 Contoh Bahan Bakery Populer
+        const DEFAULT_INGREDIENTS = [
+            { id: 'ing-1', name: 'Butter Anchor Unsalted', category: 'Bahan Utama', price: 58000, qty: 227, unit: 'gr' },
+            { id: 'ing-2', name: 'Tepung Terigu Pro Sedang', category: 'Bahan Utama', price: 14000, qty: 1000, unit: 'gr' },
+            { id: 'ing-3', name: 'Dark Cooking Chocolate (DCC)', category: 'Bahan Utama', price: 62000, qty: 1000, unit: 'gr' },
+            { id: 'ing-4', name: 'Telur Ayam Negeri', category: 'Bahan Utama', price: 2000, qty: 1, unit: 'pcs' },
+            { id: 'ing-5', name: 'Gula Pasir', category: 'Bahan Utama', price: 18000, qty: 1000, unit: 'gr' },
+            { id: 'ing-6', name: 'Gula Halus / Icing Sugar', category: 'Bahan Utama', price: 12000, qty: 500, unit: 'gr' },
+            { id: 'ing-7', name: 'Susu UHT Full Cream', category: 'Bahan Utama', price: 19500, qty: 1000, unit: 'ml' },
+            { id: 'ing-8', name: 'Cocoa Powder Murni', category: 'Bahan Utama', price: 48000, qty: 500, unit: 'gr' },
+            { id: 'ing-9', name: 'Choco Chips Bake Stable', category: 'Topping', price: 24000, qty: 250, unit: 'gr' },
+            { id: 'ing-10', name: 'Box Kraft Brownies 20x20', category: 'Kemasan', price: 35000, qty: 10, unit: 'pcs' },
+            { id: 'ing-11', name: 'Kertas Baking / Alas Kue', category: 'Kemasan', price: 15000, qty: 50, unit: 'pcs' },
+            { id: 'ing-12', name: 'Stiker Label Brand', category: 'Kemasan', price: 25000, qty: 100, unit: 'pcs' }
+        ];
+
+        const DEFAULT_BOP = {
+            mode: 'practical',
+            practical: { energy: 12000, water: 3000, depr: 5000, labor: 25000 },
+            monthly: { rent: 1000000, energy: 650000, depr: 350000, labor: 2500000, other: 250000, batches: 100 }
+        };
+
+        // 2 Resep Contoh Siap Pakai
+        const DEFAULT_RECIPES = [
+            {
+                id: 'rec-1',
+                name: 'Fudgy Brownies Sekat 20x20',
+                category: 'Brownies & Cake',
+                yieldQty: 25,
+                yieldUnit: 'pcs',
+                useGlobalBOP: true,
+                manualBOP: 45000,
+                targetMargin: 42,
+                prettyPrice: true,
+                prettyStep: 500,
+                ingredients: [
+                    { ingId: 'ing-3', qty: 200 },
+                    { ingId: 'ing-1', qty: 100 },
+                    { ingId: 'ing-4', qty: 3 },
+                    { ingId: 'ing-6', qty: 160 },
+                    { ingId: 'ing-2', qty: 100 },
+                    { ingId: 'ing-8', qty: 35 },
+                    { ingId: 'ing-9', qty: 40 }
+                ],
+                packaging: [
+                    { name: 'Box Kraft Brownies 20x20', cost: 3500, basis: 'batch' },
+                    { name: 'Kertas Baking / Alas Kue', cost: 300, basis: 'batch' },
+                    { name: 'Stiker Label Brand', cost: 250, basis: 'batch' }
+                ]
+            },
+            {
+                id: 'rec-2',
+                name: 'Soft Cookies Choco Chip',
+                category: 'Cookies & Kue Kering',
+                yieldQty: 12,
+                yieldUnit: 'pcs',
+                useGlobalBOP: true,
+                manualBOP: 45000,
+                targetMargin: 45,
+                prettyPrice: true,
+                prettyStep: 500,
+                ingredients: [
+                    { ingId: 'ing-1', qty: 115 },
+                    { ingId: 'ing-5', qty: 120 },
+                    { ingId: 'ing-4', qty: 1 },
+                    { ingId: 'ing-2', qty: 200 },
+                    { ingId: 'ing-9', qty: 120 }
+                ],
+                packaging: [
+                    { name: 'Plastik Opp & Alas Kertas', cost: 400, basis: 'pcs' },
+                    { name: 'Stiker Label Brand', cost: 250, basis: 'pcs' }
+                ]
+            }
+        ];
+
+        let state = { ingredients: [], bop: {}, recipes: [] };
+        let currentIngFilter = 'Semua';
+        let currentRecipe = null;
+
+        // ==========================================
+        // HELPER & CALCULATIONS
+        // ==========================================
+        function formatRp(n) {
+            return 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+        }
+
+        function getActiveBOPPerBatch() {
+            if (state.bop.mode === 'practical') {
+                const p = state.bop.practical;
+                return (Number(p.energy) || 0) + (Number(p.water) || 0) + (Number(p.depr) || 0) + (Number(p.labor) || 0);
+            }
+            const m = state.bop.monthly;
+            const total = (Number(m.rent) || 0) + (Number(m.energy) || 0) + (Number(m.depr) || 0) + (Number(m.labor) || 0) + (Number(m.other) || 0);
+            return total / Math.max(1, Number(m.batches) || 1);
+        }
+
+        function getIngById(id) {
+            return state.ingredients.find(i => i.id === id);
+        }
+
+        function calcRecipe(rec) {
+            const yieldQty = Math.max(1, Number(rec.yieldQty) || 1);
+
+            let totalIng = 0;
+            (rec.ingredients || []).forEach(item => {
+                const ing = getIngById(item.ingId);
+                if (ing && ing.qty > 0) {
+                    totalIng += (ing.price / ing.qty) * (Number(item.qty) || 0);
+                }
+            });
+
+            let totalPkg = 0;
+            (rec.packaging || []).forEach(p => {
+                const c = Number(p.cost) || 0;
+                totalPkg += p.basis === 'pcs' ? c * yieldQty : c;
+            });
+
+            const totalBOP = rec.useGlobalBOP ? getActiveBOPPerBatch() : (Number(rec.manualBOP) || 0);
+            const totalBatch = totalIng + totalPkg + totalBOP;
+            const hppUnit = totalBatch / yieldQty;
+
+            const ingUnit = totalIng / yieldQty;
+            const pkgUnit = totalPkg / yieldQty;
+            const bopUnit = totalBOP / yieldQty;
+
+            // Margin (%) = (Harga Jual - HPP) / Harga Jual => Harga Jual = HPP / (1 - Margin)
+            const targetMargin = Math.min(85, Math.max(1, Number(rec.targetMargin) || 40));
+            const rawPrice = hppUnit / (1 - targetMargin / 100);
+            const step = Number(rec.prettyStep) || 500;
+            const sellPrice = rec.prettyPrice && rawPrice > 0 ? Math.ceil(rawPrice / step) * step : Math.round(rawPrice);
+
+            const profitUnit = sellPrice - hppUnit;
+            const profitBatch = profitUnit * yieldQty;
+            const actualMargin = sellPrice > 0 ? (profitUnit / sellPrice) * 100 : 0;
+            const markupPct = hppUnit > 0 ? (profitUnit / hppUnit) * 100 : 0;
+            const bepUnits = sellPrice > 0 ? Math.ceil(totalBatch / sellPrice) : 0;
+
+            return {
+                yieldQty, totalIng, totalPkg, totalBOP, totalBatch,
+                hppUnit, ingUnit, pkgUnit, bopUnit,
+                sellPrice, profitUnit, profitBatch, actualMargin, markupPct, bepUnits
+            };
+        }
+
+        // ==========================================
+        // STORAGE
+        // ==========================================
+        function loadStorage() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    state.ingredients = parsed.ingredients?.length ? parsed.ingredients : JSON.parse(JSON.stringify(DEFAULT_INGREDIENTS));
+                    state.bop = parsed.bop?.mode ? parsed.bop : JSON.parse(JSON.stringify(DEFAULT_BOP));
+                    state.recipes = Array.isArray(parsed.recipes) ? parsed.recipes : JSON.parse(JSON.stringify(DEFAULT_RECIPES));
+                } else {
+                    resetToDefaultData(false);
+                }
+            } catch (e) {
+                resetToDefaultData(false);
+            }
+        }
+
+        function saveStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                const el = document.getElementById('save-status');
+                el.innerHTML = '<span class="w-2 h-2 rounded-full bg-bakery-sage"></span> Tersimpan otomatis';
+            } catch (e) {
+                showToast('Gagal menyimpan ke memori browser.', 'error');
+            }
+        }
+
+        function resetToDefaultData(notify = true) {
+            state = {
+                ingredients: JSON.parse(JSON.stringify(DEFAULT_INGREDIENTS)),
+                bop: JSON.parse(JSON.stringify(DEFAULT_BOP)),
+                recipes: JSON.parse(JSON.stringify(DEFAULT_RECIPES))
+            };
+            saveStorage();
+            if (notify) {
+                renderAll();
+                showToast('Data contoh berhasil dikembalikan.');
+            }
+        }
+
+        function confirmResetDemo() {
+            openConfirm('Reset ke Data Contoh?', 'Semua perubahan resep dan bahan akan dikembalikan ke 12 bahan & 2 resep contoh bawaan.', () => {
+                resetToDefaultData(true);
+            });
+        }
+
+        // ==========================================
+        // NAVIGATION
+        // ==========================================
+        function switchTab(tab) {
+            document.querySelectorAll('.tab-section').forEach(s => s.classList.add('hidden'));
+            document.getElementById(`tab-${tab}`).classList.remove('hidden');
+
+            document.querySelectorAll('.desk-tab').forEach(b => {
+                b.className = 'desk-tab px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shrink-0 text-bakery-espressoLight hover:bg-bakery-latte';
+            });
+            const deskActive = document.getElementById(`nav-desk-${tab}`);
+            if (deskActive) deskActive.className = 'desk-tab px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-2 shrink-0 bg-bakery-espresso text-white shadow-xs';
+
+            document.querySelectorAll('.mob-tab').forEach(b => {
+                b.className = 'mob-tab flex flex-col items-center justify-center p-1.5 rounded-xl text-[10px] w-1/5 text-bakery-espressoLight font-medium';
+            });
+            const mobActive = document.getElementById(`nav-mob-${tab}`);
+            if (mobActive) mobActive.className = 'mob-tab flex flex-col items-center justify-center p-1.5 rounded-xl text-[10px] w-1/5 text-bakery-terracotta font-extrabold bg-bakery-cream';
+
+            if (tab === 'catalog') renderCatalog();
+            if (tab === 'ingredients') renderIngredientsTable();
+            if (tab === 'bop') renderBOPInputs();
+            if (tab === 'calculator') {
+                populateCalcSelects();
+                recalc();
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        // ==========================================
+        // TAB 1: CATALOG & KPI
+        // ==========================================
+        function renderCatalog() {
+            const recipes = state.recipes;
+            document.getElementById('kpi-total-recipes').textContent = recipes.length;
+
+            if (recipes.length > 0) {
+                let sumHpp = 0, sumMargin = 0, maxProfit = -Infinity, maxName = '-';
+                recipes.forEach(r => {
+                    const m = calcRecipe(r);
+                    sumHpp += m.hppUnit;
+                    sumMargin += m.actualMargin;
+                    if (m.profitBatch > maxProfit) {
+                        maxProfit = m.profitBatch;
+                        maxName = r.name;
+                    }
+                });
+                document.getElementById('kpi-avg-hpp').textContent = formatRp(sumHpp / recipes.length);
+                document.getElementById('kpi-avg-margin').textContent = Math.round(sumMargin / recipes.length) + '%';
+                document.getElementById('kpi-max-profit').textContent = formatRp(maxProfit);
+                document.getElementById('kpi-max-profit-name').textContent = maxName;
+            } else {
+                document.getElementById('kpi-avg-hpp').textContent = 'Rp 0';
+                document.getElementById('kpi-avg-margin').textContent = '0%';
+                document.getElementById('kpi-max-profit').textContent = 'Rp 0';
+                document.getElementById('kpi-max-profit-name').textContent = '-';
+            }
+
+            const q = (document.getElementById('catalog-search').value || '').toLowerCase();
+            const filtered = recipes.filter(r => r.name.toLowerCase().includes(q) || (r.category || '').toLowerCase().includes(q));
+            const grid = document.getElementById('catalog-grid');
+
+            if (!filtered.length) {
+                grid.innerHTML = `
+                    <div class="col-span-full bg-white p-10 rounded-3xl border border-dashed border-bakery-sand text-center space-y-3">
+                        <div class="text-4xl">🍪</div>
+                        <p class="font-bold text-bakery-espresso">Belum ada resep di katalog</p>
+                        <button onclick="startNewRecipe()" class="px-4 py-2 rounded-xl bg-bakery-terracotta text-white text-xs font-bold">➕ Hitung Resep Baru</button>
+                    </div>`;
+                return;
+            }
+
+            grid.innerHTML = filtered.map(r => {
+                const m = calcRecipe(r);
+                return `
+                    <div class="bg-white p-5 rounded-3xl border border-bakery-sand shadow-xs hover:shadow-md transition flex flex-col justify-between space-y-4">
+                        <div>
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-bakery-latte text-bakery-espresso">${r.category || 'Bakery'} • ${m.yieldQty} ${r.yieldUnit}</span>
+                                <span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-bakery-sage/15 text-bakery-sage">Margin ${Math.round(m.actualMargin)}%</span>
+                            </div>
+                            <h4 class="font-serif font-bold text-lg text-bakery-espresso mt-2">${r.name}</h4>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 bg-bakery-cream p-3.5 rounded-2xl border border-bakery-latte text-xs">
+                            <div>
+                                <span class="text-bakery-espressoLight block">HPP / ${r.yieldUnit}</span>
+                                <b class="text-bakery-espresso text-sm">${formatRp(m.hppUnit)}</b>
+                            </div>
+                            <div class="text-right">
+                                <span class="text-bakery-espressoLight block">Harga Jual</span>
+                                <b class="text-bakery-terracotta text-sm">${formatRp(m.sellPrice)}</b>
+                            </div>
+                            <div class="pt-2 border-t border-bakery-sand">
+                                <span class="text-bakery-espressoLight block">Laba / ${r.yieldUnit}</span>
+                                <b class="text-bakery-sage">${formatRp(m.profitUnit)}</b>
+                            </div>
+                            <div class="pt-2 border-t border-bakery-sand text-right">
+                                <span class="text-bakery-espressoLight block">Laba / Batch</span>
+                                <b class="text-bakery-sage text-sm">${formatRp(m.profitBatch)}</b>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap gap-1.5">
+                            <button onclick="loadRecipeToCalc('${r.id}')" class="flex-1 py-2 px-3 rounded-xl bg-bakery-espresso hover:bg-bakery-espressoLight text-white text-xs font-bold transition">🧮 Muat</button>
+                            <button onclick="duplicateRecipe('${r.id}')" class="py-2 px-3 rounded-xl bg-bakery-latte hover:bg-bakery-sand text-bakery-espresso text-xs font-bold transition" title="Duplikat">📑 Duplikat</button>
+                            <button onclick="printRecipeById('${r.id}')" class="py-2 px-3 rounded-xl bg-bakery-latte hover:bg-bakery-sand text-bakery-espresso text-xs font-bold transition" title="Cetak PDF">🖨️</button>
+                            <button onclick="deleteRecipe('${r.id}')" class="py-2 px-3 rounded-xl bg-bakery-latte hover:bg-red-100 text-bakery-espressoLight hover:text-red-600 text-xs font-bold transition" title="Hapus">🗑️</button>
+                        </div>
+                    </div>`;
+            }).join('');
+        }
+
+        function loadRecipeToCalc(id) {
+            const found = state.recipes.find(r => r.id === id);
+            if (!found) return;
+            currentRecipe = JSON.parse(JSON.stringify(found));
+            syncCalcForm();
+            switchTab('calculator');
+        }
+
+        function duplicateRecipe(id) {
+            const found = state.recipes.find(r => r.id === id);
+            if (!found) return;
+            const copy = JSON.parse(JSON.stringify(found));
+            copy.id = 'rec-' + Date.now();
+            copy.name = found.name + ' (Salinan)';
+            state.recipes.unshift(copy);
+            saveStorage();
+            renderCatalog();
+            showToast('Resep berhasil diduplikat.');
+        }
+
+        function deleteRecipe(id) {
+            openConfirm('Hapus Resep?', 'Resep ini akan dihapus permanen dari katalog.', () => {
+                state.recipes = state.recipes.filter(r => r.id !== id);
+                saveStorage();
+                renderCatalog();
+                showToast('Resep dihapus.');
+            });
+        }
+
+        // ==========================================
+        // TAB 2: MASTER BAHAN BAKU
+        // ==========================================
+        function setIngredientFilter(cat) {
+            currentIngFilter = cat;
+            document.querySelectorAll('.ing-filter-btn').forEach(b => {
+                b.className = 'ing-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-bakery-latte text-bakery-espresso';
+            });
+            const active = document.getElementById(`filter-ing-${cat}`);
+            if (active) active.className = 'ing-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-bakery-espresso text-white';
+            renderIngredientsTable();
+        }
+
+        function renderIngredientsTable() {
+            const q = (document.getElementById('ing-search').value || '').toLowerCase();
+            const list = state.ingredients.filter(i => {
+                const matchCat = currentIngFilter === 'Semua' || i.category === currentIngFilter;
+                const matchQ = i.name.toLowerCase().includes(q);
+                return matchCat && matchQ;
+            });
+
+            const tbody = document.getElementById('ingredients-tbody');
+            if (!list.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-xs text-bakery-espressoLight">Bahan tidak ditemukan.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = list.map(i => `
+                <tr class="hover:bg-bakery-cream/70">
+                    <td class="py-3 px-4 font-bold text-bakery-espresso">${i.name}</td>
+                    <td class="py-3 px-4"><span class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-bakery-latte text-bakery-espresso">${i.category}</span></td>
+                    <td class="py-3 px-4 text-right">${formatRp(i.price)}</td>
+                    <td class="py-3 px-4 text-right font-semibold">${i.qty} ${i.unit}</td>
+                    <td class="py-3 px-4 text-right"><span class="px-2 py-1 rounded-lg bg-bakery-cream border border-bakery-sand font-extrabold text-bakery-terracotta text-xs">${formatRp(i.price / i.qty)}/${i.unit}</span></td>
+                    <td class="py-3 px-4 text-center">
+                        <button onclick="editIngredient('${i.id}')" class="px-2 py-1 rounded-lg bg-bakery-latte hover:bg-bakery-sand text-xs mr-1" title="Edit">✏️</button>
+                        <button onclick="deleteIngredient('${i.id}')" class="px-2 py-1 rounded-lg bg-bakery-latte hover:bg-red-100 text-xs" title="Hapus">🗑️</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function saveIngredient(e) {
+            e.preventDefault();
+            const id = document.getElementById('ing-id').value;
+            const name = document.getElementById('ing-name').value.trim();
+            const category = document.getElementById('ing-category').value;
+            const price = Number(document.getElementById('ing-price').value);
+            const qty = Number(document.getElementById('ing-qty').value);
+            const unit = document.getElementById('ing-unit').value;
+
+            if (!name || price <= 0 || qty <= 0) return;
+
+            if (id) {
+                const idx = state.ingredients.findIndex(i => i.id === id);
+                if (idx !== -1) state.ingredients[idx] = { id, name, category, price, qty, unit };
+                showToast('Bahan diperbarui! HPP resep otomatis menyesuaikan.');
+            } else {
+                state.ingredients.unshift({ id: 'ing-' + Date.now(), name, category, price, qty, unit });
+                showToast('Bahan baru ditambahkan.');
+            }
+
+            cancelEditIngredient();
+            saveStorage();
+            renderIngredientsTable();
+        }
+
+        function editIngredient(id) {
+            const ing = getIngById(id);
+            if (!ing) return;
+            document.getElementById('ing-id').value = ing.id;
+            document.getElementById('ing-name').value = ing.name;
+            document.getElementById('ing-category').value = ing.category;
+            document.getElementById('ing-price').value = ing.price;
+            document.getElementById('ing-qty').value = ing.qty;
+            document.getElementById('ing-unit').value = ing.unit;
+            document.getElementById('ing-submit-btn').textContent = '✅ Update';
+            document.getElementById('ing-cancel-btn').classList.remove('hidden');
+            document.getElementById('ing-name').focus();
+        }
+
+        function cancelEditIngredient() {
+            document.getElementById('ingredient-form').reset();
+            document.getElementById('ing-id').value = '';
+            document.getElementById('ing-submit-btn').textContent = '➕ Simpan';
+            document.getElementById('ing-cancel-btn').classList.add('hidden');
+        }
+
+        function deleteIngredient(id) {
+            const used = state.recipes.some(r => r.ingredients.some(i => i.ingId === id));
+            if (used) {
+                showToast('Bahan sedang dipakai di resep tersimpan.', 'error');
+                return;
+            }
+            openConfirm('Hapus Bahan?', 'Bahan ini akan dihapus dari Master Bahan Baku.', () => {
+                state.ingredients = state.ingredients.filter(i => i.id !== id);
+                saveStorage();
+                renderIngredientsTable();
+                showToast('Bahan dihapus.');
+            });
+        }
+
+        // ==========================================
+        // TAB 3: TARIF BOP
+        // ==========================================
+        function setBOPMode(mode) {
+            state.bop.mode = mode;
+            const isPrac = mode === 'practical';
+            document.getElementById('btn-mode-practical').className = isPrac ? 'px-4 py-2 rounded-xl text-xs font-bold bg-bakery-espresso text-white' : 'px-4 py-2 rounded-xl text-xs font-bold text-bakery-espressoLight';
+            document.getElementById('btn-mode-monthly').className = !isPrac ? 'px-4 py-2 rounded-xl text-xs font-bold bg-bakery-espresso text-white' : 'px-4 py-2 rounded-xl text-xs font-bold text-bakery-espressoLight';
+
+            document.getElementById('panel-bop-practical').classList.toggle('hidden', !isPrac);
+            document.getElementById('panel-bop-practical').classList.toggle('grid', isPrac);
+            document.getElementById('panel-bop-monthly').classList.toggle('hidden', isPrac);
+            document.getElementById('panel-bop-monthly').classList.toggle('grid', !isPrac);
+            saveBOP();
+        }
+
+        function renderBOPInputs() {
+            const p = state.bop.practical;
+            document.getElementById('bop-prac-energy').value = p.energy;
+            document.getElementById('bop-prac-water').value = p.water;
+            document.getElementById('bop-prac-depr').value = p.depr;
+            document.getElementById('bop-prac-labor').value = p.labor;
+
+            const m = state.bop.monthly;
+            document.getElementById('bop-mon-rent').value = m.rent;
+            document.getElementById('bop-mon-energy').value = m.energy;
+            document.getElementById('bop-mon-depr').value = m.depr;
+            document.getElementById('bop-mon-labor').value = m.labor;
+            document.getElementById('bop-mon-other').value = m.other;
+            document.getElementById('bop-mon-batches').value = m.batches;
+
+            setBOPMode(state.bop.mode);
+        }
+
+        function saveBOP() {
+            state.bop.practical = {
+                energy: Number(document.getElementById('bop-prac-energy').value) || 0,
+                water: Number(document.getElementById('bop-prac-water').value) || 0,
+                depr: Number(document.getElementById('bop-prac-depr').value) || 0,
+                labor: Number(document.getElementById('bop-prac-labor').value) || 0
+            };
+            state.bop.monthly = {
+                rent: Number(document.getElementById('bop-mon-rent').value) || 0,
+                energy: Number(document.getElementById('bop-mon-energy').value) || 0,
+                depr: Number(document.getElementById('bop-mon-depr').value) || 0,
+                labor: Number(document.getElementById('bop-mon-labor').value) || 0,
+                other: Number(document.getElementById('bop-mon-other').value) || 0,
+                batches: Math.max(1, Number(document.getElementById('bop-mon-batches').value) || 1)
+            };
+
+            const p = state.bop.practical;
+            document.getElementById('bop-prac-total').textContent = formatRp(p.energy + p.water + p.depr + p.labor);
+
+            const m = state.bop.monthly;
+            const monTotal = m.rent + m.energy + m.depr + m.labor + m.other;
+            document.getElementById('bop-mon-total-month').textContent = formatRp(monTotal) + ' / bln';
+            document.getElementById('bop-mon-per-batch').textContent = formatRp(monTotal / m.batches);
+
+            saveStorage();
+        }
+
+        // ==========================================
+        // TAB 4: KALKULATOR HPP
+        // ==========================================
+        function startNewRecipe() {
+            currentRecipe = {
+                id: null,
+                name: '',
+                category: 'Brownies & Cake',
+                yieldQty: 20,
+                yieldUnit: 'pcs',
+                useGlobalBOP: true,
+                manualBOP: 40000,
+                targetMargin: 40,
+                prettyPrice: true,
+                prettyStep: 500,
+                ingredients: [],
+                packaging: [{ name: 'Box / Plastik Kemasan', cost: 1000, basis: 'pcs' }]
+            };
+            syncCalcForm();
+            switchTab('calculator');
+        }
+
+        function populateCalcSelects() {
+            const ingSel = document.getElementById('calc-ing-select');
+            const foodIngs = state.ingredients.filter(i => i.category !== 'Kemasan');
+            ingSel.innerHTML = (foodIngs.length ? foodIngs : state.ingredients).map(i =>
+                `<option value="${i.id}">${i.name} (${formatRp(i.price / i.qty)}/${i.unit})</option>`
+            ).join('');
+            updateIngUnitHint();
+
+            const pkgSel = document.getElementById('calc-pkg-select');
+            const pkgIngs = state.ingredients.filter(i => i.category === 'Kemasan');
+            pkgSel.innerHTML = pkgIngs.length
+                ? pkgIngs.map(i => `<option value="${i.id}">${i.name} (${formatRp(i.price / i.qty)}/${i.unit})</option>`).join('')
+                : '<option value="">Belum ada item Kemasan di Master</option>';
+        }
+
+        function updateIngUnitHint() {
+            const ing = getIngById(document.getElementById('calc-ing-select').value);
+            if (ing) document.getElementById('calc-ing-unit-hint').textContent = ing.unit;
+        }
+
+        function syncCalcForm() {
+            document.getElementById('calc-badge').textContent = currentRecipe.id ? 'Mode Edit Resep' : 'Resep Baru';
+            document.getElementById('calc-name').value = currentRecipe.name;
+            document.getElementById('calc-category').value = currentRecipe.category || 'Brownies & Cake';
+            document.getElementById('calc-yield').value = currentRecipe.yieldQty;
+            document.getElementById('calc-unit').value = currentRecipe.yieldUnit;
+            document.getElementById('calc-use-global-bop').checked = currentRecipe.useGlobalBOP;
+            document.getElementById('calc-manual-bop').value = currentRecipe.manualBOP;
+            document.getElementById('calc-margin-slider').value = currentRecipe.targetMargin;
+            document.getElementById('calc-margin-input').value = currentRecipe.targetMargin;
+            document.getElementById('calc-pretty-toggle').checked = currentRecipe.prettyPrice;
+            document.getElementById('calc-pretty-step').value = currentRecipe.prettyStep || 500;
+
+            toggleManualBOP(false);
+            renderCalcIngRows();
+            renderCalcPkgRows();
+            recalc();
+        }
+
+        function addIngredientRow() {
+            const ingId = document.getElementById('calc-ing-select').value;
+            const qty = parseFloat(document.getElementById('calc-ing-qty').value);
+            if (!ingId || isNaN(qty) || qty <= 0) {
+                showToast('Masukkan takaran bahan yang valid.', 'error');
+                return;
+            }
+            const exist = currentRecipe.ingredients.find(i => i.ingId === ingId);
+            if (exist) exist.qty += qty;
+            else currentRecipe.ingredients.push({ ingId, qty });
+
+            document.getElementById('calc-ing-qty').value = '';
+            renderCalcIngRows();
+            recalc();
+        }
+
+        function renderCalcIngRows() {
+            const tbody = document.getElementById('calc-ing-tbody');
+            if (!currentRecipe.ingredients.length) {
+                tbody.innerHTML = '<tr><td colspan="4" class="py-5 text-center text-xs text-bakery-espressoLight">Belum ada bahan ditambahkan.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = currentRecipe.ingredients.map((item, idx) => {
+                const ing = getIngById(item.ingId);
+                if (!ing) return '';
+                const sub = (ing.price / ing.qty) * item.qty;
+                return `
+                    <tr>
+                        <td class="py-2 font-bold text-bakery-espresso">${ing.name}</td>
+                        <td class="py-2 text-right">
+                            <input type="number" value="${item.qty}" min="0.1" step="any" onchange="currentRecipe.ingredients[${idx}].qty=parseFloat(this.value)||0;recalc();" class="w-16 px-1.5 py-1 rounded-lg bg-bakery-cream border border-bakery-sand text-right font-bold text-xs">
+                            <span class="text-xs text-bakery-espressoLight">${ing.unit}</span>
+                        </td>
+                        <td class="py-2 text-right font-bold">${formatRp(sub)}</td>
+                        <td class="py-2 text-center"><button onclick="currentRecipe.ingredients.splice(${idx},1);renderCalcIngRows();recalc();" class="text-bakery-espressoLight hover:text-red-600">🗑️</button></td>
+                    </tr>`;
+            }).join('');
+        }
+
+        function addMasterPkgRow() {
+            const id = document.getElementById('calc-pkg-select').value;
+            const basis = document.getElementById('calc-pkg-basis').value;
+            const ing = getIngById(id);
+            if (!ing) return;
+            currentRecipe.packaging.push({ name: ing.name, cost: Math.round(ing.price / ing.qty), basis });
+            renderCalcPkgRows();
+            recalc();
+        }
+
+        function addManualPkgRow() {
+            currentRecipe.packaging.push({ name: 'Kemasan Tambahan', cost: 500, basis: 'pcs' });
+            renderCalcPkgRows();
+            recalc();
+        }
+
+        function renderCalcPkgRows() {
+            const wrap = document.getElementById('calc-pkg-list');
+            if (!currentRecipe.packaging.length) {
+                wrap.innerHTML = '<p class="text-xs text-bakery-espressoLight italic">Tidak ada biaya kemasan.</p>';
+                return;
+            }
+            wrap.innerHTML = currentRecipe.packaging.map((p, idx) => `
+                <div class="flex flex-wrap sm:flex-nowrap gap-2 items-center">
+                    <input type="text" value="${p.name}" oninput="currentRecipe.packaging[${idx}].name=this.value" class="flex-1 min-w-[120px] px-3 py-1.5 rounded-xl bg-bakery-cream border border-bakery-sand text-xs font-semibold">
+                    <input type="number" value="${p.cost}" min="0" oninput="currentRecipe.packaging[${idx}].cost=Number(this.value)||0;recalc();" class="w-24 px-2.5 py-1.5 rounded-xl bg-bakery-cream border border-bakery-sand text-xs font-bold text-right">
+                    <select onchange="currentRecipe.packaging[${idx}].basis=this.value;recalc();" class="px-2 py-1.5 rounded-xl bg-bakery-latte text-xs font-bold">
+                        <option value="pcs" ${p.basis === 'pcs' ? 'selected' : ''}>/pcs</option>
+                        <option value="batch" ${p.basis === 'batch' ? 'selected' : ''}>/batch</option>
+                    </select>
+                    <button onclick="currentRecipe.packaging.splice(${idx},1);renderCalcPkgRows();recalc();" class="text-xs text-bakery-espressoLight hover:text-red-600 px-1">🗑️</button>
+                </div>
+            `).join('');
+        }
+
+        function toggleManualBOP(runRecalc = true) {
+            const useGlobal = document.getElementById('calc-use-global-bop').checked;
+            currentRecipe.useGlobalBOP = useGlobal;
+            document.getElementById('calc-manual-bop-wrap').classList.toggle('hidden', useGlobal);
+            if (runRecalc) recalc();
+        }
+
+        function syncMargin(src) {
+            const val = src === 'slider'
+                ? document.getElementById('calc-margin-slider').value
+                : document.getElementById('calc-margin-input').value;
+            document.getElementById('calc-margin-slider').value = val;
+            document.getElementById('calc-margin-input').value = val;
+            recalc();
+        }
+
+        function recalc() {
+            currentRecipe.name = document.getElementById('calc-name').value;
+            currentRecipe.category = document.getElementById('calc-category').value;
+            currentRecipe.yieldQty = Math.max(1, Number(document.getElementById('calc-yield').value) || 1);
+            currentRecipe.yieldUnit = document.getElementById('calc-unit').value;
+            currentRecipe.manualBOP = Number(document.getElementById('calc-manual-bop').value) || 0;
+            currentRecipe.targetMargin = Number(document.getElementById('calc-margin-input').value) || 40;
+            currentRecipe.prettyPrice = document.getElementById('calc-pretty-toggle').checked;
+            currentRecipe.prettyStep = Number(document.getElementById('calc-pretty-step').value) || 500;
+
+            document.querySelectorAll('.lbl-unit').forEach(el => el.textContent = currentRecipe.yieldUnit);
+            document.getElementById('calc-global-bop-text').textContent = formatRp(getActiveBOPPerBatch()) + ' / batch';
+
+            const m = calcRecipe(currentRecipe);
+
+            document.getElementById('calc-sub-ing').textContent = formatRp(m.totalIng);
+            document.getElementById('calc-sub-pkg').textContent = formatRp(m.totalPkg);
+            document.getElementById('res-hpp-unit').textContent = formatRp(m.hppUnit);
+            document.getElementById('res-total-batch').textContent = formatRp(m.totalBatch);
+
+            const pIng = m.hppUnit > 0 ? Math.round((m.ingUnit / m.hppUnit) * 100) : 0;
+            const pPkg = m.hppUnit > 0 ? Math.round((m.pkgUnit / m.hppUnit) * 100) : 0;
+            const pBop = m.hppUnit > 0 ? Math.max(0, 100 - pIng - pPkg) : 0;
+
+            document.getElementById('bar-ing').style.width = pIng + '%';
+            document.getElementById('bar-pkg').style.width = pPkg + '%';
+            document.getElementById('bar-bop').style.width = pBop + '%';
+
+            document.getElementById('res-ing-unit').textContent = formatRp(m.ingUnit);
+            document.getElementById('res-pkg-unit').textContent = formatRp(m.pkgUnit);
+            document.getElementById('res-bop-unit').textContent = formatRp(m.bopUnit);
+            document.getElementById('res-ing-pct').textContent = pIng + '%';
+            document.getElementById('res-pkg-pct').textContent = pPkg + '%';
+            document.getElementById('res-bop-pct').textContent = pBop + '%';
+
+            document.getElementById('res-sell-price').textContent = formatRp(m.sellPrice);
+            document.getElementById('res-actual-margin').textContent = m.actualMargin.toFixed(1) + '%';
+            document.getElementById('res-markup-badge').textContent = 'Markup ' + m.markupPct.toFixed(1) + '%';
+            document.getElementById('res-profit-unit').textContent = formatRp(m.profitUnit);
+            document.getElementById('res-profit-batch').textContent = formatRp(m.profitBatch);
+            document.getElementById('res-bep').textContent = `${m.bepUnits} dari ${m.yieldQty} ${currentRecipe.yieldUnit}`;
+        }
+
+        function saveRecipeToCatalog() {
+            const name = currentRecipe.name.trim();
+            if (!name) {
+                showToast('Isi nama produk terlebih dahulu.', 'error');
+                document.getElementById('calc-name').focus();
+                return;
+            }
+            if (!currentRecipe.ingredients.length) {
+                showToast('Tambahkan minimal 1 bahan baku.', 'error');
+                return;
+            }
+            if (currentRecipe.id) {
+                const idx = state.recipes.findIndex(r => r.id === currentRecipe.id);
+                if (idx !== -1) state.recipes[idx] = JSON.parse(JSON.stringify(currentRecipe));
+            } else {
+                currentRecipe.id = 'rec-' + Date.now();
+                state.recipes.unshift(JSON.parse(JSON.stringify(currentRecipe)));
+            }
+            saveStorage();
+            document.getElementById('calc-badge').textContent = 'Mode Edit Resep';
+            showToast('Resep berhasil disimpan ke Katalog!');
+        }
+
+        // ==========================================
+        // PRINT PDF, BACKUP, RESTORE & OFFLINE HTML
+        // ==========================================
+        function printRecipeById(id) {
+            const r = state.recipes.find(x => x.id === id);
+            if (r) printRecipe(r);
+        }
+
+        function printRecipe(rec) {
+            const m = calcRecipe(rec);
+            document.getElementById('print-date').textContent = 'Tanggal: ' + new Date().toLocaleDateString('id-ID', { dateStyle: 'long' });
+            document.getElementById('print-name').textContent = rec.name || 'Produk Bakery';
+            document.getElementById('print-yield').textContent = `${rec.category} • ${m.yieldQty} ${rec.yieldUnit}/batch`;
+
+            document.getElementById('print-ing-body').innerHTML = (rec.ingredients || []).map(item => {
+                const ing = getIngById(item.ingId);
+                if (!ing) return '';
+                const up = ing.price / ing.qty;
+                return `<tr>
+                    <td class="border border-gray-300 p-1.5">${ing.name}</td>
+                    <td class="border border-gray-300 p-1.5 text-right">${item.qty} ${ing.unit}</td>
+                    <td class="border border-gray-300 p-1.5 text-right">${formatRp(up)}/${ing.unit}</td>
+                    <td class="border border-gray-300 p-1.5 text-right font-bold">${formatRp(up * item.qty)}</td>
+                </tr>`;
+            }).join('') + `<tr class="bg-gray-100 font-bold"><td colspan="3" class="border border-gray-300 p-1.5 text-right">Subtotal Bahan Baku</td><td class="border border-gray-300 p-1.5 text-right">${formatRp(m.totalIng)}</td></tr>`;
+
+            document.getElementById('print-pkg-body').innerHTML = (rec.packaging || []).map(p => `
+                <tr><td class="border border-gray-300 p-1.5">${p.name} (/${p.basis})</td><td class="border border-gray-300 p-1.5 text-right">${formatRp(p.cost)}</td></tr>
+            `).join('') + `<tr class="bg-gray-100 font-bold"><td class="border border-gray-300 p-1.5">Total Kemasan / Batch</td><td class="border border-gray-300 p-1.5 text-right">${formatRp(m.totalPkg)}</td></tr>`;
+
+            document.getElementById('print-sum-body').innerHTML = `
+                <tr><td class="border border-gray-300 p-1.5">BOP &amp; Tenaga / Batch</td><td class="border border-gray-300 p-1.5 text-right">${formatRp(m.totalBOP)}</td></tr>
+                <tr><td class="border border-gray-300 p-1.5 font-bold">Total Modal / Batch</td><td class="border border-gray-300 p-1.5 text-right font-bold">${formatRp(m.totalBatch)}</td></tr>
+                <tr class="bg-gray-100 font-bold"><td class="border border-gray-300 p-1.5">HPP / ${rec.yieldUnit}</td><td class="border border-gray-300 p-1.5 text-right">${formatRp(m.hppUnit)}</td></tr>
+                <tr class="font-bold"><td class="border border-gray-300 p-1.5">Harga Jual / ${rec.yieldUnit}</td><td class="border border-gray-300 p-1.5 text-right">${formatRp(m.sellPrice)}</td></tr>
+                <tr class="bg-gray-100 font-bold"><td class="border border-gray-300 p-1.5">Laba Bersih / Batch</td><td class="border border-gray-300 p-1.5 text-right">${formatRp(m.profitBatch)}</td></tr>
+            `;
+            window.print();
+        }
+
+        function exportBackupJSON() {
+            const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `BakeryCostPro_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('File Backup JSON berhasil diunduh.');
+        }
+
+        function importBackupJSON(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = ev => {
+                try {
+                    const data = JSON.parse(ev.target.result);
+                    if (data.ingredients && data.bop && data.recipes) {
+                        state = data;
+                        saveStorage();
+                        renderAll();
+                        showToast('Data berhasil dipulihkan dari Backup JSON!');
+                    } else {
+                        showToast('Format file backup tidak valid.', 'error');
+                    }
+                } catch {
+                    showToast('Gagal membaca file JSON.', 'error');
+                }
+            };
+            reader.readAsText(file);
+            e.target.value = '';
+        }
+
+        function downloadOfflineHTML() {
+            const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+            const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'BakeryCost_Pro_Offline.html';
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Salinan aplikasi offline (.html) berhasil diunduh!');
+        }
+
+        // ==========================================
+        // TOAST & CONFIRM MODAL
+        // ==========================================
+        function showToast(msg, type = 'success') {
+            const c = document.getElementById('toast-container');
+            const t = document.createElement('div');
+            t.className = `${type === 'error' ? 'bg-red-600' : 'bg-bakery-espresso'} text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2 pointer-events-auto transition`;
+            t.innerHTML = `<span>${type === 'error' ? '⚠️' : '✅'}</span><span>${msg}</span>`;
+            c.appendChild(t);
+            setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, 2800);
+        }
+
+        function openConfirm(title, msg, onOk) {
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-msg').textContent = msg;
+            document.getElementById('confirm-ok-btn').onclick = () => { closeConfirm(); onOk(); };
+            const m = document.getElementById('confirm-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+        }
+
+        function closeConfirm() {
+            const m = document.getElementById('confirm-modal');
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+
+        function renderAll() {
+            renderCatalog();
+            renderIngredientsTable();
+            renderBOPInputs();
+            if (state.recipes.length) currentRecipe = JSON.parse(JSON.stringify(state.recipes[0]));
+            else startNewRecipe();
+            populateCalcSelects();
+            syncCalcForm();
+        }
+
+        window.onload = function() {
+            loadStorage();
+            renderAll();
+            switchTab('catalog');
+        };
+    </script>
+</body>
+</html>
