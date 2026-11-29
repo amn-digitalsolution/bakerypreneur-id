@@ -4,16 +4,17 @@ Panduan ini tidak melakukan deployment. Berhenti setelah meninjau perubahan; mer
 
 ## Status rilis
 
-Rilis memakai branch `release/keuangan-01` dan dirancang untuk target `main`, yang merupakan satu-satunya branch remote yang berhasil diperiksa. Repository tidak berisi workflow GitHub Actions. Sumber GitHub Pages (branch/folder atau workflow) tidak dapat dibaca dari environment ini; pastikan dahulu di GitHub sebelum merge.
+Rilis memakai branch `release/keuangan-01` (sudah dikirim ke GitHub) dan dirancang untuk target `main`, yang merupakan satu-satunya branch remote yang berhasil diperiksa. PR belum terbentuk karena GitHub menolak permintaan API dari environment (HTTP 403); tidak ada perubahan production. Repository tidak berisi workflow GitHub Actions. Sumber GitHub Pages (branch/folder atau workflow) tidak dapat dibaca dari environment ini; pastikan dahulu di GitHub sebelum merge.
 
 ## Sebelum menyetujui
 
 1. Buka repository `amn-digitalsolution/bakerypreneur-id` di GitHub.
 2. Pilih **Settings → Pages**. Catat bagian **Build and deployment → Source**. Pastikan apakah publikasi berasal dari branch `main` dan folder `/ (root)`, atau dari workflow.
 3. Jika sumber publikasi berbeda, jangan merge PR sampai target PR disesuaikan dengan branch publikasi yang benar.
-4. Buka PR `release/keuangan-01` ke branch publikasi yang benar. Tinjau tab **Files changed**. Pastikan tidak ada data pelanggan, file database, secret, `node_modules`, atau konfigurasi staging.
-5. Periksa `CNAME` tetap berisi `keuangan.amndigitalsolution.my.id`, manifest, service worker, aset vendor Excel, dan panduan PDF v22.
-6. Coba aplikasi pada preview/URL uji menggunakan profil browser baru. Jangan memakai data usaha produksi saat pengujian.
+4. Setelah memastikan branch target, buka [halaman Compare GitHub untuk branch release](https://github.com/amn-digitalsolution/bakerypreneur-id/compare/main...release/keuangan-01?expand=1). Klik **Compare & pull request**. Periksa **base** (branch tujuan) dan **compare** (`release/keuangan-01`), lalu klik **Create pull request**. Ini hanya membuat permintaan review, tidak menerbitkan website.
+5. Tinjau tab **Files changed**. Pastikan tidak ada data pelanggan, file database, secret, `node_modules`, atau konfigurasi staging.
+6. Periksa `CNAME` tetap berisi `keuangan.amndigitalsolution.my.id`, manifest, service worker, aset vendor Excel, dan panduan PDF v22.
+7. Coba aplikasi pada preview/URL uji menggunakan profil browser baru. Jangan memakai data usaha produksi saat pengujian.
 
 ## Ketika siap menerbitkan
 
