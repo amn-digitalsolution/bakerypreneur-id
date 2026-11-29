@@ -1,14 +1,15 @@
-const CACHE_NAME = 'bakery-preneur-v22-1';
+const CACHE_NAME = 'bakery-preneur-release-01';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './ai-runtime-config.js',
+  './vendor/xlsx.bundle.js',
   './manifest.json'
 ];
 const OPTIONAL_ASSETS = [
   './panduan.html',
   './icon-192.png',
-  './icon-512.png',
-  'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js'
+  './icon-512.png'
 ];
 
 function isExternalApiRequest(urlObj) {
@@ -38,7 +39,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keyList) => {
       return Promise.all(
         keyList.map((key) => {
-          if (key !== CACHE_NAME) {
+          if (key.startsWith('bakery-preneur-') && key !== CACHE_NAME) {
             return caches.delete(key);
           }
         })
@@ -61,6 +62,10 @@ self.addEventListener('fetch', (event) => {
   } catch (e) {
     return;
   }
+
+  // OAuth callback query strings contain a short-lived authorization code.
+  // Always let the network handle it and never put the request/response in CacheStorage.
+  if (urlObj.pathname.endsWith('/oauth-callback.html')) return;
 
   // Never cache dynamic API / Cloud / AI responses!
   if (isExternalApiRequest(urlObj)) {

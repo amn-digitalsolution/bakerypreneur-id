@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
+  <script src="./ai-runtime-config.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#4A2C2A" />
@@ -8,7 +9,7 @@
   <title>Cake & Bakery Preneur — Sistem Keuangan, Kasir, HPP & Cloud</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+  <script src="./vendor/xlsx.bundle.js"></script>
   <style>
     :root {
       --primary: #4A2C2A;       /* Cokelat Espresso */
@@ -763,7 +764,10 @@
             </select>
           </div>
         </div>
-        <div class="helper-text" style="margin-top:-4px; margin-bottom:10px;">Overhead persentase mengikuti basis yang dipilih (bahan + waste, tenaga kerja, atau total biaya langsung). Biaya kemasan, upah, dan overhead akan direklasifikasi dari akun beban terkait ke persediaan saat produksi; catat pengeluaran aktual pada akun tersebut agar tidak muncul saldo beban negatif.</div>
+        <div class="helper-text" style="margin-top:-4px; margin-bottom:10px;">
+          <strong>Arti basis overhead:</strong> Bahan + waste = persentase dari biaya bahan sesudah susut; Tenaga kerja = persentase dari upah langsung; Bahan + waste + tenaga kerja = persentase dari keduanya. Pilihan “Rp Tetap / Batch” memakai nilai rupiah tetap dan tidak memakai basis persentase.<br>
+          Nilai pada kartu HPP adalah estimasi resep. Saat produksi, aplikasi hanya mengalokasikan biaya kemasan, upah, dan overhead yang sudah tercatat sebagai beban aktual. Jika saldo beban belum cukup, produksi akan dihentikan untuk mencegah laba semu; aplikasi tidak membuat kas atau hutang otomatis.
+        </div>
 
         <div class="hpp-preview">
           <div class="hpp-line"><span>Bahan Baku Standar:</span> <strong id="prev-mat-cost">Rp 0</strong></div>
@@ -1603,8 +1607,8 @@
 
 <script>
   // ==================== KREDENSIAL SUPABASE ANDA ====================
-  const SUPABASE_URL = "https://xnircptnsxwgprmvsjsf.supabase.co";
-  const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhuaXJjcHRuc3h3Z3BybXZzanNmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0Nzc2OTksImV4cCI6MjExMDA1MzY5OX0.3LVn204yFqzBXPwMyZH6MA1FhG0AsMq5tuy3zOXZYmc"; // Legacy anon public key (JWT)
+  const SUPABASE_URL = window.CBP_AI_CONFIG?.supabaseUrl || "";
+  const SUPABASE_KEY = window.CBP_AI_CONFIG?.supabaseAnonKey || "";
 
   const DB_KEY = 'cake_bakery_preneur_master_v4'; // Dipertahankan agar data pengguna versi lama tetap terbaca.
   const DB_SCHEMA_VERSION = 9;
@@ -2202,6 +2206,9 @@
   let activeInvoiceForWA = null;
   let dbLoadWarning = '';
   let dbLoadBlocked = false;
+  let dbPersistedSnapshot = null;
+  let dbWriteConflict = false;
+  const DB_WRITE_LOCK_NAME = `${DB_KEY}:exclusive-write`;
 
   function showToast(msg) {
     const t = document.getElementById('toast-box');
@@ -2218,6 +2225,7 @@
       dbLoadBlocked = true;
       dbLoadWarning = 'Penyimpanan lokal tidak dapat dibaca. Perubahan data dikunci untuk melindungi data yang mungkin masih tersimpan.';
     }
+    dbPersistedSnapshot = saved;
 
     if (saved) {
       let parsed = null;
@@ -2248,18 +2256,19 @@
       // Kegagalan menulis hasil migrasi tidak boleh membuang data valid yang berhasil dibaca.
       if (parsed && !dbLoadBlocked && db.meta.schemaVersion === DB_SCHEMA_VERSION &&
           Number(parsed.meta?.schemaVersion ?? parsed.schemaVersion ?? 4) < DB_SCHEMA_VERSION) {
-        try { localStorage.setItem(DB_KEY, JSON.stringify(db)); }
-        catch (migrationSaveError) {
-          dbLoadWarning = 'Data lama berhasil dibaca dan dimigrasikan di memori, tetapi versi hasil migrasi belum dapat disimpan ke browser. Buat backup setelah penyimpanan tersedia.';
+        void saveDB('Migrasi database lama', { skipCloudSync: true }).then(savedMigration => {
+          if (!savedMigration) dbLoadWarning = 'Database lama berhasil dibaca, tetapi migrasi tersimpan gagal atau ada tab lain yang lebih baru. Muat ulang setelah memeriksa tab lain.';
+        }).catch(migrationSaveError => {
+          dbLoadWarning = 'Database lama berhasil dibaca, tetapi migrasi tidak dapat disimpan. Buat backup dan muat ulang setelah penyimpanan tersedia.';
           console.error('Database migration persistence error:', migrationSaveError);
-        }
+        });
       }
     }
 
     if (db.storeProfile.licenseKey) pullFromCloud(true);
   }
 
-  function saveDB(action = 'Perubahan data', options = {}) {
+  function saveDBUnlocked(action = 'Perubahan data', options = {}) {
     if (dbLoadBlocked && !options.allowRecoveryReplace) {
       showToast('⚠️ Data dikunci karena database lokal bermasalah. Pulihkan backup tervalidasi sebelum melanjutkan.');
       return false;
@@ -2275,7 +2284,10 @@
         entity: 'database', source: 'local'
       });
       db.auditLog = db.auditLog.slice(-MAX_AUDIT_LOG);
-      localStorage.setItem(DB_KEY, JSON.stringify(db));
+      const serialized = JSON.stringify(db);
+      localStorage.setItem(DB_KEY, serialized);
+      dbPersistedSnapshot = serialized;
+      dbWriteConflict = false;
       if (options.allowRecoveryReplace) dbLoadBlocked = false;
     } catch (err) {
       console.error('Database save error:', err);
@@ -2306,6 +2318,43 @@
     }
     return true;
   }
+
+  async function withDatabaseWriteLock(action, work) {
+    if (!navigator.locks || typeof navigator.locks.request !== 'function') {
+      showToast('⚠️ Browser ini tidak mendukung kunci penulisan antar-tab. Perbarui browser sebelum mengubah data.');
+      return false;
+    }
+    if (dbWriteConflict) {
+      showToast('⚠️ Data berubah di tab lain. Muat ulang aplikasi ini sebelum menyimpan perubahan.');
+      return false;
+    }
+    try {
+      return await navigator.locks.request(DB_WRITE_LOCK_NAME, { mode: 'exclusive' }, async () => {
+        const current = localStorage.getItem(DB_KEY);
+        if (current !== dbPersistedSnapshot) {
+          dbWriteConflict = true;
+          showToast('⚠️ Data berubah di tab/perangkat lain. Tidak ada perubahan yang ditimpa; buat backup lalu muat ulang.');
+          return false;
+        }
+        return await work();
+      });
+    } catch (err) {
+      console.error(`Database write lock failed (${action}):`, err);
+      showToast('⚠️ Kunci penulisan gagal. Perubahan dibatalkan demi melindungi data.');
+      return false;
+    }
+  }
+
+  async function saveDB(action = 'Perubahan data', options = {}) {
+    return withDatabaseWriteLock(action, () => saveDBUnlocked(action, options));
+  }
+
+  window.addEventListener('storage', event => {
+    if (event.key === DB_KEY && event.newValue !== dbPersistedSnapshot) {
+      dbWriteConflict = true;
+      showToast('⚠️ Database berubah pada tab lain. Tab ini hanya-baca sampai dimuat ulang.');
+    }
+  });
 
   function openAuditLogModal() {
     renderAuditLog();
@@ -2350,7 +2399,15 @@
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
-  const genInvoiceNo = () => 'INV-' + todayStr().slice(2).replace(/-/g, '') + '-' + Math.floor(100 + Math.random() * 900);
+  const genInvoiceNo = () => {
+    const prefix = `INV-${todayStr().slice(2).replace(/-/g, '')}-`;
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const suffix = (window.crypto?.randomUUID?.() || uid()).replace(/[^a-z0-9]/gi, '').slice(0, 10).toUpperCase();
+      const candidate = `${prefix}${suffix}`;
+      if (![...(db.invoices || []), ...(db.poOrders || [])].some(row => row.invoiceNo === candidate)) return candidate;
+    }
+    throw new Error('Tidak dapat membuat nomor nota unik. Muat ulang lalu coba kembali.');
+  };
 
   // ==================== NAVIGATION ====================
   function switchTab(tabId, btn) {
@@ -2371,6 +2428,9 @@
 
   // ==================== MESIN AKTIVASI & AUTO-SYNC CLOUD (SUPABASE) ====================
   function getCloudConfigurationProblem() {
+    if (!SUPABASE_URL || !SUPABASE_KEY) {
+      return 'Sinkronisasi Cloud Pro sementara tidak tersedia. Data lokal pada perangkat ini tetap dapat digunakan.';
+    }
     let endpoint;
     try { endpoint = new URL(SUPABASE_URL); }
     catch { return 'URL layanan cloud tidak valid.'; }
@@ -2379,7 +2439,7 @@
     }
     const key = String(SUPABASE_KEY || '').trim();
     if (!key || /\.\.\.|YOUR_|PLACEHOLDER|GANTI/i.test(key)) {
-      return 'API key cloud belum lengkap.';
+      return 'Konfigurasi Cloud Pro belum lengkap.';
     }
     return null;
   }
@@ -2454,7 +2514,7 @@
     return error;
   }
 
-  function saveCloudVersion(updatedAt) {
+  async function saveCloudVersion(updatedAt) {
     if (typeof updatedAt !== 'string' || !Number.isFinite(Date.parse(updatedAt))) return false;
     db.meta.cloudUpdatedAt = updatedAt;
     return saveDB('Simpan versi sinkronisasi cloud', { skipCloudSync: true });
@@ -2521,7 +2581,7 @@
       if (typeof row.updated_at === 'string' && Number.isFinite(Date.parse(row.updated_at))) cloudUpdatedAt = row.updated_at;
 
       const shouldPushLocalToEmptyCloud = row.is_activated && (!row.payload || !hasCloudBusinessData(row.payload)) && hasCloudBusinessData(db);
-      const committed = commitDatabaseChange('Aktivasi lisensi cloud', () => {
+      const committed = await commitDatabaseChange('Aktivasi lisensi cloud', () => {
         if (cloudDatabase) db = cloudDatabase;
         db.storeProfile.licenseKey = key;
         db.meta.cloudUpdatedAt = cloudUpdatedAt;
@@ -2622,7 +2682,7 @@
       if (typeof savedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(savedUpdatedAt))) {
         throw new Error('Server tidak mengembalikan versi terbaru cloud; pembaruan lokal tidak dikonfirmasi.');
       }
-      if (!saveCloudVersion(savedUpdatedAt)) {
+      if (!await saveCloudVersion(savedUpdatedAt)) {
         throw new Error('Data terkirim ke cloud, tetapi versi sinkronisasi gagal disimpan di perangkat. Periksa penyimpanan lokal sebelum transaksi berikutnya.');
       }
       if (!silent) showToast('✓ Tersinkron ke Cloud!');
@@ -2655,7 +2715,7 @@
         const r = rows[0];
         // Cek kadaluwarsa 365 hari
         if (r.expires_at && new Date() > new Date(r.expires_at)) {
-          const expired = commitDatabaseChange('Lisensi cloud kedaluwarsa; beralih ke mode lokal', () => {
+          const expired = await commitDatabaseChange('Lisensi cloud kedaluwarsa; beralih ke mode lokal', () => {
             db.storeProfile.licenseKey = '';
           }, { skipCloudSync: true });
           if (expired) alert('⚠️ Masa aktif Lisensi Cloud 1 Tahun Anda telah berakhir. Perangkat beralih ke Mode Offline Lokal.');
@@ -2664,14 +2724,14 @@
         if (r.payload && Object.keys(r.payload).length > 0) {
           const prepared = prepareCloudPayload(r.payload, { interactiveConflictResolution: !silent });
           if (prepared.shouldApply) {
-            const committed = commitDatabaseChange('Sinkronisasi data dari cloud', () => {
+            const committed = await commitDatabaseChange('Sinkronisasi data dari cloud', () => {
               db = prepared.database;
               db.meta.cloudUpdatedAt = typeof r.updated_at === 'string' && Number.isFinite(Date.parse(r.updated_at)) ? r.updated_at : null;
             }, { skipCloudSync: true });
             if (!committed) return;
             if (!silent) showToast(prepared.resolvedConflict === 'USE_CLOUD' ? '✓ Data terbaru dari Cloud berhasil dimuat (cadangan lokal disimpan).' : '✓ Data cloud berhasil dimuat ke perangkat ini.');
           } else if (typeof r.updated_at === 'string' && Number.isFinite(Date.parse(r.updated_at)) && db.meta.cloudUpdatedAt !== r.updated_at) {
-            if (!saveCloudVersion(r.updated_at)) throw new Error('Versi cloud terbaru tidak dapat disimpan di perangkat. Sinkronisasi berikutnya akan dihentikan demi menjaga data.');
+            if (!await saveCloudVersion(r.updated_at)) throw new Error('Versi cloud terbaru tidak dapat disimpan di perangkat. Sinkronisasi berikutnya akan dihentikan demi menjaga data.');
           }
         }
       }
@@ -2760,7 +2820,7 @@
       }
 
       const hashedPin = await hashCloudPin(pin, cleanId);
-      const committed = commitDatabaseChange('Simpan ID & Sandi Login Cloud', () => {
+      const committed = await commitDatabaseChange('Simpan ID & Sandi Login Cloud', () => {
         db.storeProfile.cloudLoginId = cleanId;
         db.storeProfile.cloudLoginPin = hashedPin;
       }, { skipCloudSync: true });
@@ -2823,7 +2883,7 @@ Sekarang untuk masuk dari HP atau Laptop lain, Anda tidak perlu mengetik kode li
       }
 
       const prepared = prepareCloudPayload(matchedRow.payload, { interactiveConflictResolution: true });
-      const committed = commitDatabaseChange('Login Cloud via ID & Sandi Toko', () => {
+      const committed = await commitDatabaseChange('Login Cloud via ID & Sandi Toko', () => {
         if (prepared.shouldApply) db = prepared.database;
         db.storeProfile.licenseKey = matchedRow.license_key;
         db.storeProfile.cloudLoginId = cleanId;
@@ -2889,7 +2949,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
     window.open(`https://wa.me/6281953945148?text=${encodeURIComponent(text)}`, '_blank');
   }
 
-  document.getElementById('form-store-profile').addEventListener('submit', (e) => {
+  document.getElementById('form-store-profile').addEventListener('submit', async (e) => {
     e.preventDefault();
     const profile = {
       name: document.getElementById('sp-name').value.trim() || 'Cake & Bakery Preneur',
@@ -2900,7 +2960,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
       website: document.getElementById('sp-website').value.trim(),
       footer: document.getElementById('sp-footer').value.trim()
     };
-    if (!commitDatabaseChange('Perbarui profil toko', () => Object.assign(db.storeProfile, profile))) return;
+    if (!await commitDatabaseChange('Perbarui profil toko', () => Object.assign(db.storeProfile, profile))) return;
     closeStoreProfileModal();
     showToast('✓ Identitas toko berhasil disimpan!');
   });
@@ -2909,7 +2969,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
   function openCustomAccountModal() { document.getElementById('modal-custom-account').classList.add('open'); }
   function closeCustomAccountModal() { document.getElementById('modal-custom-account').classList.remove('open'); }
 
-  document.getElementById('form-custom-account').addEventListener('submit', (e) => {
+  document.getElementById('form-custom-account').addEventListener('submit', async (e) => {
     e.preventDefault();
     let rawName = document.getElementById('new-expense-name').value.trim();
     if (!rawName) return;
@@ -2919,7 +2979,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
       alert('Pos beban tersebut sudah tersedia.');
       return;
     }
-    if (!commitDatabaseChange('Tambah akun beban khusus', () => { db.customExpenseAccounts.push(rawName); })) return;
+    if (!await commitDatabaseChange('Tambah akun beban khusus', () => { db.customExpenseAccounts.push(rawName); })) return;
     e.target.reset();
     closeCustomAccountModal();
     document.getElementById('tx-budget-category').value = rawName;
@@ -3140,21 +3200,23 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
     })[type] || type || 'Mutasi produk jadi';
   }
 
-  function commitDatabaseChange(action, mutate, saveOptions = {}) {
-    const previousJson = JSON.stringify(db);
-    try {
-      mutate();
-      if (!saveDB(action, saveOptions)) throw new Error('Penyimpanan browser gagal. Perubahan dibatalkan.');
-      return true;
-    } catch (err) {
-      try { db = normalizeDatabase(JSON.parse(previousJson)); } catch (restoreErr) { console.error('Rollback gagal:', restoreErr); }
-      renderAll();
-      alert(`Perubahan tidak disimpan. ${err.message}`);
-      return false;
-    }
+  async function commitDatabaseChange(action, mutate, saveOptions = {}) {
+    return withDatabaseWriteLock(action, async () => {
+      const previousJson = JSON.stringify(db);
+      try {
+        mutate();
+        if (!saveDBUnlocked(action, saveOptions)) throw new Error('Penyimpanan browser gagal. Perubahan dibatalkan.');
+        return true;
+      } catch (err) {
+        try { db = normalizeDatabase(JSON.parse(previousJson)); } catch (restoreErr) { console.error('Rollback gagal:', restoreErr); }
+        renderAll();
+        alert(`Perubahan tidak disimpan. ${err.message}`);
+        return false;
+      }
+    });
   }
 
-  function commitInventoryChange(action, mutate) { return commitDatabaseChange(action, mutate); }
+  async function commitInventoryChange(action, mutate) { return await commitDatabaseChange(action, mutate); }
 
   function movementTypeLabel(type) {
     return ({
@@ -3269,7 +3331,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
       : '<div class="helper-text">Belum ada histori mutasi produk jadi.</div>';
   }
 
-  function verifyLegacyFinishedGoodsExpiry() {
+  async function verifyLegacyFinishedGoodsExpiry() {
     const lots = (db.finishedGoodsLots || []).filter(lot => lot.status === 'LEGACY_UNDATED' && Number(lot.quantity) > 0);
     if (!lots.length) return;
     const rows = lots.map((lot, index) => ({
@@ -3280,7 +3342,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
       alert('Isi tanggal kedaluwarsa dan bukti yang dapat ditelusuri untuk setiap lot.'); return;
     }
     if (!confirm('Tanggal lot legacy akan disimpan sesuai bukti yang Anda berikan. Jumlah dan biaya historis tidak berubah. Lanjutkan?')) return;
-    const committed = commitDatabaseChange('Verifikasi tanggal lot legacy produk jadi', () => {
+    const committed = await commitDatabaseChange('Verifikasi tanggal lot legacy produk jadi', () => {
       for (const row of rows) {
         const lot = db.finishedGoodsLots.find(candidate => candidate.id === row.lot.id && candidate.status === 'LEGACY_UNDATED');
         if (!lot) throw new Error('Lot berubah saat verifikasi. Muat ulang lalu periksa kembali.');
@@ -3292,7 +3354,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
     if (committed) showToast('✓ Tanggal lot legacy tersimpan berdasarkan bukti yang diberikan.');
   }
 
-  function resolveLegacyFinishedGoodsHpp() {
+  async function resolveLegacyFinishedGoodsHpp() {
     const unresolved = (db.finishedGoodsMovements || []).filter(m => m.type === 'OPENING_BALANCE' && m.valuationStatus === 'UNVALUED');
     if (!unresolved.length) return;
     const unitCosts = unresolved.map((_, index) => document.getElementById(`legacy-fg-hpp-${index}`)?.value ?? '');
@@ -3315,7 +3377,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
       : `Debit Penyesuaian Saldo Awal ${rp(Math.abs(valuation.difference))} dan kredit Persediaan Produk Jadi ${rp(Math.abs(valuation.difference))}`;
     if (!confirm(`HPP akan disimpan sebagai nilai saldo awal berdasarkan angka dan bukti terverifikasi yang Anda masukkan. Perubahan tidak mengubah biaya batch produksi historis.\n\n${Math.abs(valuation.difference) < INVENTORY_RECONCILIATION_EPSILON ? 'Nilai subledger sudah sama dengan buku besar; tidak ada jurnal selisih.' : `Jurnal ekuitas: ${direction}.`}\n\nLanjutkan?`)) return;
 
-    const committed = commitDatabaseChange('Penilaian HPP saldo awal produk jadi', () => {
+    const committed = await commitDatabaseChange('Penilaian HPP saldo awal produk jadi', () => {
       for (const row of valuation.rows) {
         const movement = db.finishedGoodsMovements.find(m => m.id === row.movementId);
         const recipe = db.recipes.find(r => r.id === row.recipeId && r.type !== 'bundle');
@@ -3354,7 +3416,7 @@ Perangkat ini sekarang terhubung ke Cloud "${db.storeProfile.name || 'Toko Anda'
     if (committed) showToast('✓ HPP saldo awal tersimpan dan selisih buku besar direkonsiliasi.');
   }
 
-  function reconcileRawInventoryToLedger() {
+  async function reconcileRawInventoryToLedger() {
     const evidence = String(document.getElementById('raw-inventory-evidence')?.value ?? '').trim();
     const subledgerValue = getRawInventorySubledgerValue();
     let glValue;
@@ -3382,7 +3444,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const amount = Math.abs(difference);
     const debitAccount = difference > 0 ? 'Persediaan Bahan Baku' : 'Penyesuaian Saldo Awal';
     const creditAccount = difference > 0 ? 'Penyesuaian Saldo Awal' : 'Persediaan Bahan Baku';
-    const ok = commitInventoryChange('Rekonsiliasi saldo awal persediaan bahan', () => {
+    const ok = await commitInventoryChange('Rekonsiliasi saldo awal persediaan bahan', () => {
       db.ledger.push({
         id: uid(), date: todayStr(), desc: `Rekonsiliasi nilai kartu bahan ke buku besar; bukti: ${evidence}`,
         category: 'Penyesuaian Saldo Awal Persediaan', debitAccount, creditAccount, amount
@@ -3447,10 +3509,10 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       el.textContent = '⚠️ Diskon tidak boleh melebihi harga beli + ongkir.';
       return;
     }
-    el.textContent = `Stok masuk: ${fmtNum(totalUnits)} ${baseUnit} | Biaya per unit dasar: ${rpUnitCost(netCost / totalUnits)} | Nilai persediaan: ${rp(netCost)}`;
+    el.textContent = `Ringkasan pembelian: ${fmtNum(q)} kemasan × ${fmtNum(packSize)} ${packUnit} = ${fmtNum(totalUnits)} ${baseUnit} masuk gudang. Total biaya persediaan ${rp(netCost)} (harga ${rp(totalPrice)} + ongkir ${rp(freight)} − diskon ${rp(discount)}). Harga rata-rata ${rpUnitCost(netCost / totalUnits)} per ${baseUnit}.`;
   }
 
-  document.getElementById('form-buy-material').addEventListener('submit', (e) => {
+  document.getElementById('form-buy-material').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('mat-name').value.trim().replace(/\s+/g, ' ');
     const unit = document.getElementById('mat-unit').value;
@@ -3514,7 +3576,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const journalId = uid();
     const movementNote = `Beli ${fmtNum(buyQty)} kemasan × ${fmtNum(packSize)} ${packUnit}; harga ${rp(totalPrice)}, ongkir ${rp(freight)}, diskon ${rp(discount)}; pembayaran ${payMethod}`;
 
-    const ok = commitInventoryChange('Pembelian bahan baku', () => {
+    const ok = await commitInventoryChange('Pembelian bahan baku', () => {
       let material = existing;
       if (!material) {
         material = {
@@ -3525,6 +3587,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       }
       material.stock = newStock;
       material.avgCost = newAvgCost;
+      material.costSource = 'ACTUAL';
       material.minStock = minStock;
 
       const creditAccount = payMethod === 'Kas' ? 'Kas & Bank' : (payMethod === 'Modal' ? 'Modal Pemilik' : 'Hutang Supplier');
@@ -3549,7 +3612,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     }
   });
 
-  document.getElementById('form-return-material').addEventListener('submit', (e) => {
+  document.getElementById('form-return-material').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('return-mat-name').value.trim().replace(/\s+/g, ' ');
     const quantity = Number(document.getElementById('return-mat-qty').value);
@@ -3586,7 +3649,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     }
     if (stockAfter <= 0.0000001) valueAfter = 0;
     const journalId = returnValue > 0 ? uid() : null;
-    const ok = commitInventoryChange('Retur bahan baku ke supplier', () => {
+    const ok = await commitInventoryChange('Retur bahan baku ke supplier', () => {
       material.stock = Math.abs(stockAfter) < 1e-9 ? 0 : stockAfter;
       if (material.stock > 0) material.avgCost = Math.max(0, valueAfter) / material.stock;
       if (returnValue > 0) db.ledger.push({
@@ -3614,7 +3677,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
 
   function closeOpnameModal() { document.getElementById('modal-opname').classList.remove('open'); }
 
-  document.getElementById('form-opname').addEventListener('submit', (e) => {
+  document.getElementById('form-opname').addEventListener('submit', async (e) => {
     e.preventDefault();
     const matId = document.getElementById('opname-mat-id').value;
     const actualStock = Number(document.getElementById('opname-actual-stock').value);
@@ -3643,7 +3706,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     }
     if (actualStock <= 0.0000001) valueAfter = 0;
 
-    const ok = commitInventoryChange('Penyesuaian stok bahan melalui opname', () => {
+    const ok = await commitInventoryChange('Penyesuaian stok bahan melalui opname', () => {
       mat.stock = actualStock;
       if (actualStock > 0) mat.avgCost = Math.max(0, valueAfter) / actualStock;
       const ledgerId = uid();
@@ -3685,7 +3748,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
 
   function closeProductSpoilageModal() { document.getElementById('modal-product-spoilage').classList.remove('open'); }
 
-  document.getElementById('form-product-spoilage').addEventListener('submit', (e) => {
+  document.getElementById('form-product-spoilage').addEventListener('submit', async (e) => {
     e.preventDefault();
     const recId = document.getElementById('spoil-rec-id').value;
     const qty = parseFloat(document.getElementById('spoil-qty').value) || 0;
@@ -3700,7 +3763,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     let plannedLots;
     try { plannedLots = allocateFinishedGoodsLots(r.id, qty, todayStr(), true); }
     catch (err) { alert(err.message); return; }
-    const committed = commitDatabaseChange('Pengeluaran stok produk jadi', () => {
+    const committed = await commitDatabaseChange('Pengeluaran stok produk jadi', () => {
       const currentRecipe = db.recipes.find(x => x.id === recId);
       if (!currentRecipe || Number(currentRecipe.finishedStock || 0) < qty) throw new Error('Stok produk jadi berubah dan tidak mencukupi.');
       const allocations = allocateFinishedGoodsLots(recId, qty, todayStr(), true);
@@ -3769,7 +3832,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   function calculateGrossMargin(sellingPrice, cost) {
     const price = Number(sellingPrice);
     const hpp = Number(cost);
-    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(hpp)) return 0;
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(hpp) || hpp < 0) return 0;
     return ((price - hpp) / price) * 100;
   }
 
@@ -3864,7 +3927,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   function calculateRecipeMetrics(recipeObj) {
     const empty = {
       valid: false, errors: ['Data resep tidak valid.'], rawMatCost: 0, matCost: 0,
-      wasteCost: 0, packaging: 0, labor: 0, overhead: 0, totalHpp: 0,
+      wasteCost: 0, packaging: 0, labor: 0, overhead: 0, totalHpp: 0, estimatedMaterialCount: 0,
       unitHpp: 0, yieldQty: 0, componentCost: 0, costingBasis: 'estimated_recipe'
     };
     if (!recipeObj || typeof recipeObj !== 'object') return empty;
@@ -3882,6 +3945,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       });
       if (componentMap.size === 0) errors.push('Paket harus memiliki minimal satu produk satuan.');
       let itemsCost = 0;
+      let estimatedMaterialCount = 0;
       for (const [recipeId, qty] of componentMap.entries()) {
         const subRec = db.recipes.find(x => x.id === recipeId && x.type !== 'bundle');
         if (!subRec) {
@@ -3891,6 +3955,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
         // Untuk keputusan harga, gunakan biaya penggantian berbasis resep terkini.
         // HPP batch aktual tetap dipakai pada saat stok komponen benar-benar dijual.
         const subMetrics = calculateRecipeMetrics(subRec);
+        estimatedMaterialCount += Number(subMetrics.estimatedMaterialCount || 0);
         if (!subMetrics.valid) errors.push(...subMetrics.errors);
         itemsCost += subMetrics.unitHpp * qty;
       }
@@ -3898,15 +3963,18 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       (Array.isArray(recipeObj.bundleSupplies) ? recipeObj.bundleSupplies : []).forEach(sup => {
         const sQty = Number(sup.qty);
         const sMat = db.materials.find(x => x.id === sup.matId);
-        if (sMat && Number.isFinite(sQty) && sQty > 0) {
-          suppliesCost += sQty * Number(sMat.avgCost || 0);
-        }
+        if (!sMat) { errors.push(`Bahan kemasan paket '${sup.matId || '-'}' tidak ditemukan.`); return; }
+        if (!Number.isFinite(sQty) || sQty <= 0) { errors.push(`Kuantitas bahan kemasan '${sMat.name}' tidak valid.`); return; }
+        const supplyCost = Number(sMat.avgCost);
+        if (!Number.isFinite(supplyCost) || supplyCost < 0) { errors.push(`Harga bahan kemasan '${sMat.name}' tidak valid.`); return; }
+        suppliesCost += sQty * supplyCost;
+        if (sMat.costSource === 'AI_ESTIMATE') estimatedMaterialCount++;
       });
       const rawPackaging = Number(recipeObj.packagingCost ?? 0);
       if (!Number.isFinite(rawPackaging) || rawPackaging < 0) errors.push('Biaya kemasan paket tidak valid.');
       const packaging = safeCostNumber(rawPackaging, 0) + suppliesCost;
       const totalHpp = itemsCost + packaging;
-      const yieldQty = Number(recipeObj.yieldQty || 1);
+      const yieldQty = Number(recipeObj.yieldQty ?? 1);
       const validYield = Number.isFinite(yieldQty) && yieldQty > 0;
       if (!validYield) errors.push('Yield paket harus lebih besar dari nol.');
       const unitHpp = validYield ? totalHpp / yieldQty : 0;
@@ -3916,12 +3984,14 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
         packaging, labor: 0, overhead: 0, totalHpp,
         unitHpp: Number.isFinite(unitHpp) ? unitHpp : 0,
         yieldQty: validYield ? yieldQty : 0,
-        componentCost: itemsCost, costingBasis: 'current_recipe_replacement_cost'
+        componentCost: itemsCost, estimatedMaterialCount,
+        costingBasis: estimatedMaterialCount ? 'estimated_ai_materials' : 'current_recipe_replacement_cost'
       };
     }
 
     const errors = [];
     let rawMatCost = 0;
+    let estimatedMaterialCount = 0;
     const ingredients = Array.isArray(recipeObj.ingredients) ? recipeObj.ingredients : [];
     if (!ingredients.length) errors.push('Tambahkan minimal satu bahan baku.');
     ingredients.forEach(ing => {
@@ -3941,6 +4011,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
         return;
       }
       rawMatCost += qty * unitCost;
+      if (material.costSource === 'AI_ESTIMATE') estimatedMaterialCount++;
     });
 
     const wastePct = Number(recipeObj.wastePct ?? 0);
@@ -3950,7 +4021,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const overheadType = recipeObj.overheadType === 'fixed' ? 'fixed' : 'pct';
     const overheadBasis = ['materials', 'labor', 'direct'].includes(recipeObj.overheadBasis) ? recipeObj.overheadBasis : 'materials';
     const yieldQty = Number(recipeObj.yieldQty);
-    if (!Number.isFinite(wastePct) || wastePct < 0 || wastePct > 100) errors.push('Persentase waste harus antara 0 sampai 100%.');
+    if (!Number.isFinite(wastePct) || wastePct < 0 || wastePct > 50) errors.push('Persentase waste harus antara 0 sampai 50%.');
     if (!Number.isFinite(packaging) || packaging < 0) errors.push('Biaya kemasan tidak valid.');
     if (!Number.isFinite(labor) || labor < 0) errors.push('Biaya tenaga kerja tidak valid.');
     if (!Number.isFinite(overheadVal) || overheadVal < 0) errors.push('Biaya overhead tidak valid.');
@@ -3973,7 +4044,8 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       totalHpp: Number.isFinite(totalHpp) ? totalHpp : 0,
       unitHpp: Number.isFinite(unitHpp) ? unitHpp : 0,
       yieldQty: Number.isFinite(yieldQty) && yieldQty > 0 ? yieldQty : 0,
-      componentCost: 0, costingBasis: 'current_material_moving_average'
+      componentCost: 0, estimatedMaterialCount,
+      costingBasis: estimatedMaterialCount ? 'estimated_ai_materials' : 'current_material_moving_average'
     };
   }
 
@@ -4172,7 +4244,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     if (errorEl) errorEl.textContent = m.errors.join(' ');
   }
 
-  document.getElementById('form-recipe').addEventListener('submit', (e) => {
+  document.getElementById('form-recipe').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('rec-name').value.trim().replace(/\s+/g, ' ');
     const yieldQty = Number(document.getElementById('rec-yield').value);
@@ -4243,7 +4315,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     if (existing && recipeFormulaSignature(existing) !== recipeFormulaSignature(recipeData)) {
       recipeData.recipeVersion = (Number(existing.recipeVersion) || 1) + 1;
     }
-    const committed = commitDatabaseChange('Simpan atau perbarui resep', () => {
+    const committed = await commitDatabaseChange('Simpan atau perbarui resep', () => {
       if (existing) {
         const idx = db.recipes.findIndex(x => x.id === editId);
         if (idx < 0) throw new Error('Resep berubah atau tidak lagi tersedia. Muat ulang lalu coba lagi.');
@@ -4335,7 +4407,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     if (submit) submit.disabled = !m.valid || !components.some(x => x.recipeId && x.qty > 0);
   }
 
-  document.getElementById('form-bundle').addEventListener('submit', (e) => {
+  document.getElementById('form-bundle').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('bun-name').value.trim().replace(/\s+/g, ' ');
     const yieldUnit = document.getElementById('bun-unit').value.trim();
@@ -4388,7 +4460,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       alert('Komposisi atau biaya kemasan paket belum dapat diubah karena masih dipakai oleh Pre-Order aktif. Selesaikan atau batalkan PO terlebih dahulu.'); return;
     }
     if (existing && oldBundleFormula !== newBundleFormula) bundleData.recipeVersion += 1;
-    const committed = commitDatabaseChange('Simpan atau perbarui paket', () => {
+    const committed = await commitDatabaseChange('Simpan atau perbarui paket', () => {
       if (existing) {
         const idx = db.recipes.findIndex(x => x.id === editId && x.type === 'bundle');
         if (idx < 0) throw new Error('Paket berubah atau tidak lagi tersedia. Muat ulang lalu coba lagi.');
@@ -4400,7 +4472,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     showToast(`✓ Paket tersimpan. HPP estimasi ${rp(metrics.unitHpp)} per ${yieldUnit}.`);
   });
 
-  function duplicateRecipe(id) {
+  async function duplicateRecipe(id) {
     const r = db.recipes.find(x => x.id === id);
     if (!r) return;
     const copy = JSON.parse(JSON.stringify(r));
@@ -4410,11 +4482,11 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     copy.createdAt = new Date().toISOString();
     copy.updatedAt = copy.createdAt;
     if (copy.type !== 'bundle') { copy.finishedStock = 0; copy.finishedAvgHpp = null; }
-    if (!commitDatabaseChange('Duplikasi produk atau paket', () => { db.recipes.push(copy); })) return;
+    if (!await commitDatabaseChange('Duplikasi produk atau paket', () => { db.recipes.push(copy); })) return;
     showToast('✓ Produk berhasil diduplikat!');
   }
 
-  function deleteRecipe(id) {
+  async function deleteRecipe(id) {
     const r = db.recipes.find(x => x.id === id);
     if (!r) return;
     const referencedByBundle = db.recipes.some(x => x.type === 'bundle' && (x.components || []).some(c => c.recipeId === id));
@@ -4426,7 +4498,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       return;
     }
     if (!confirm('Hapus produk/paket ini? Tindakan ini tidak dapat dibatalkan.')) return;
-    if (!commitDatabaseChange('Hapus produk atau paket', () => {
+    if (!await commitDatabaseChange('Hapus produk atau paket', () => {
       if (!db.recipes.some(row => row.id === id)) throw new Error('Produk sudah tidak tersedia. Muat ulang daftar.');
       db.recipes = db.recipes.filter(x => x.id !== id);
     })) return;
@@ -4871,7 +4943,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     return gross.map((value, index) => Math.max(0, value - shares[index]));
   }
 
-  document.getElementById('form-checkout').addEventListener('submit', (e) => {
+  document.getElementById('form-checkout').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (currentCart.length === 0) { alert('Keranjang belanja masih kosong.'); return; }
 
@@ -4919,7 +4991,9 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const lineGrossAmounts = allocateWholeRupiah(itemsCopy.map(item => Number(item.qty) * Number(item.price)));
     itemsCopy.forEach((item, index) => { item.lineGrossAmount = lineGrossAmounts[index]; });
     let invoiceObj;
-    const committed = commitDatabaseChange('Transaksi kasir atau pembuatan PO', () => {
+    if (e.target.dataset.cbpSubmitting === '1') return;
+    e.target.dataset.cbpSubmitting = '1';
+    const committed = await commitDatabaseChange('Transaksi kasir atau pembuatan PO', () => {
 
     if (orderType === 'READY') {
       const cogsCheck = processInventoryAndCalculateCogs(itemsCopy, false);
@@ -5100,6 +5174,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     upsertCustomerFromCheckout(custName, custPhone, custAddress, grandTotal);
     });
 
+    delete e.target.dataset.cbpSubmitting;
     if (!committed) return;
     currentCart = [];
     e.target.reset();
@@ -5109,7 +5184,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     openReceiptModal(invoiceObj.id);
   });
 
-  function completePoOrder(poId) {
+  async function completePoOrder(poId) {
     const po = db.poOrders.find(x => x.id === poId);
     if (!po) return;
     if (!isWholeRupiahAmount(po.paidAmount || 0) || !isWholeRupiahAmount(po.remainingAmount || 0)) {
@@ -5143,7 +5218,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       : `Serahkan pesanan ${po.invoiceNo} kepada ${po.customer} (Sudah Lunas)?`;
     if (!confirm(msg)) return;
 
-    const committed = commitDatabaseChange('Penyelesaian dan penyerahan PO', () => {
+    const committed = await commitDatabaseChange('Penyelesaian dan penyerahan PO', () => {
     const cogsRes = processInventoryAndCalculateCogs(po.items, true, { referenceType: 'PO', referenceId: po.invoiceNo });
     if (!cogsRes.ok) throw new Error('Stok atau HPP produk jadi berubah. Periksa kembali sebelum mencoba menyelesaikan PO.');
     const costInvoice = db.invoices.find(x => x.invoiceNo === po.invoiceNo);
@@ -5286,7 +5361,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   }
 
   document.getElementById('cancel-po-fee').addEventListener('input', updateCancelPoPreview);
-  document.getElementById('form-cancel-po').addEventListener('submit', (e) => {
+  document.getElementById('form-cancel-po').addEventListener('submit', async (e) => {
     e.preventDefault();
     const poId = document.getElementById('cancel-po-id').value;
     const po = db.poOrders.find(x => x.id === poId);
@@ -5324,7 +5399,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const confirmMessage = `Batalkan PO ${po.invoiceNo}? Biaya pembatalan ${rp(cancellationFee)} dicatat sebagai pendapatan dan DP yang dikembalikan ${rp(refundAmount)}. Hasil produksi yang sudah masuk stok tetap tersedia; tidak ada stok yang ditambahkan oleh pembatalan.`;
     if (!confirm(confirmMessage)) return;
 
-    const committed = commitDatabaseChange('Pembatalan Pre-Order', () => {
+    const committed = await commitDatabaseChange('Pembatalan Pre-Order', () => {
       const current = db.poOrders.find(x => x.id === poId);
       const currentInvoice = db.invoices.find(x => x.invoiceNo === po.invoiceNo);
       if (!current || !currentInvoice) throw new Error('PO atau nota berubah saat pembatalan. Muat ulang lalu periksa kembali.');
@@ -5473,18 +5548,18 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   document.getElementById('sale-refund-item').addEventListener('change', updateSaleRefundPreview);
   document.getElementById('sale-refund-qty').addEventListener('input', updateSaleRefundPreview);
   document.getElementById('sale-refund-condition').addEventListener('change', updateSaleRefundPreview);
-  document.getElementById('form-sale-refund').addEventListener('submit', (e) => {
+  document.getElementById('form-sale-refund').addEventListener('submit', async (e) => {
     e.preventDefault();
     const invoiceId = document.getElementById('sale-refund-invoice-id').value;
     const itemIndex = Number(document.getElementById('sale-refund-item').value);
     const quantity = Number(document.getElementById('sale-refund-qty').value);
     const condition = document.getElementById('sale-refund-condition').value;
     const reason = document.getElementById('sale-refund-reason').value.trim();
-    const committed = applySaleRefund(invoiceId, itemIndex, quantity, condition, reason);
+    const committed = await applySaleRefund(invoiceId, itemIndex, quantity, condition, reason);
     if (committed) closeSaleRefundModal();
   });
 
-  function applySaleRefund(invoiceId, itemIndex, quantity, condition, reason) {
+  async function applySaleRefund(invoiceId, itemIndex, quantity, condition, reason) {
     const invoice = db.invoices.find(row => row.id === invoiceId);
     if (!invoice || !['READY', 'READY (PO Selesai)'].includes(invoice.orderType) || invoice.status === 'CANCELLED' || invoice.status === 'REFUNDED') {
       alert('Nota tidak ditemukan atau transaksi ini tidak dapat direfund.'); return false;
@@ -5556,7 +5631,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const confirmMessage = `Catat retur ${fmtNum(quantity)} ${item.name} dari ${invoice.invoiceNo}? Refund ${rp(refundLine.amount)}${arReduction > 0 ? ` mengurangi piutang ${rp(arReduction)}` : ''}${cashRefund > 0 ? ` dan mengembalikan kas ${rp(cashRefund)}` : ''}.`;
     if (!confirm(confirmMessage)) return false;
     const refundId = uid();
-    const committed = commitDatabaseChange('Retur dan refund penjualan', () => {
+    const committed = await commitDatabaseChange('Retur dan refund penjualan', () => {
       const currentInvoice = db.invoices.find(row => row.id === invoiceId);
       if (!currentInvoice || Number(currentInvoice.remainingAmount || 0) !== outstanding || Number(currentInvoice.paidAmount || 0) !== paidAmount) {
         throw new Error('Saldo nota berubah saat proses retur. Muat ulang lalu coba lagi.');
@@ -5649,7 +5724,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     return committed;
   }
 
-  function settleReceivable(recId) {
+  async function settleReceivable(recId) {
     const item = db.receivables.find(x => x.id === recId);
     if (!item) return;
     const openBalance = Number(item.remainingAmount);
@@ -5660,7 +5735,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     if (!confirm(`Terima pelunasan sebesar ${rp(item.remainingAmount)} dari ${item.customer}?`)) return;
     const amount = openBalance;
     if (!Number.isFinite(amount) || amount <= 0) { alert('Saldo piutang yang akan dilunasi tidak valid. Periksa data piutang terlebih dahulu.'); return; }
-    const committed = commitDatabaseChange('Pelunasan piutang pelanggan', () => {
+    const committed = await commitDatabaseChange('Pelunasan piutang pelanggan', () => {
       const current = db.receivables.find(x => x.id === recId);
       if (!current) throw new Error('Piutang sudah tidak tersedia. Muat ulang daftar sebelum mencoba lagi.');
       const currentAmount = Number(current.remainingAmount);
@@ -5689,7 +5764,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     if (committed) showToast('✓ Pelunasan piutang berhasil dicatat!');
   }
 
-  function verifyAndRoundReceivable(recId) {
+  async function verifyAndRoundReceivable(recId) {
     const item = db.receivables.find(row => row.id === recId);
     if (!item) return;
     const amount = Number(item.remainingAmount);
@@ -5698,7 +5773,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const roundedAmount = Math.round(amount);
     const adjustment = roundedAmount - amount;
     if (!confirm(`Pastikan Anda sudah mencocokkan saldo ${rp(amount)} dengan bukti transaksi asli. Setelah verifikasi, saldo akan dibulatkan ke ${rp(roundedAmount)} dan selisih ${rp(Math.abs(adjustment))} dicatat ke akun ${adjustment > 0 ? 'Pendapatan' : 'Beban'} Selisih Pembulatan. Lanjutkan?`)) return;
-    const committed = commitDatabaseChange('Verifikasi dan pembulatan saldo piutang lama', () => {
+    const committed = await commitDatabaseChange('Verifikasi dan pembulatan saldo piutang lama', () => {
       const current = db.receivables.find(row => row.id === recId);
       if (!current || Number(current.remainingAmount) !== amount) throw new Error('Saldo piutang berubah saat diverifikasi. Muat ulang lalu coba lagi.');
       if (current.totalAmount !== undefined || current.paidAmount !== undefined) {
@@ -5840,7 +5915,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   });
 
   // ==================== MODUL DATABASE PELANGGAN (MINI-CRM) ====================
-  document.getElementById('form-customer').addEventListener('submit', (e) => {
+  document.getElementById('form-customer').addEventListener('submit', async (e) => {
     e.preventDefault();
     const editId = document.getElementById('crm-id').value;
     const data = {
@@ -5852,7 +5927,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     };
 
     if (!data.name) { alert('Nama pelanggan wajib diisi.'); return; }
-    const committed = commitDatabaseChange('Tambah atau perbarui pelanggan', () => {
+    const committed = await commitDatabaseChange('Tambah atau perbarui pelanggan', () => {
       if (editId) {
         const idx = db.customers.findIndex(x => x.id === editId);
         if (idx < 0) throw new Error('Pelanggan tidak lagi tersedia. Muat ulang lalu coba lagi.');
@@ -6012,7 +6087,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     box.innerHTML = lines;
   }
 
-  document.getElementById('form-production').addEventListener('submit', (e) => {
+  document.getElementById('form-production').addEventListener('submit', async (e) => {
     e.preventDefault();
     const recId = document.getElementById('prod-recipe-id').value;
     const batches = Number(document.getElementById('prod-batches').value);
@@ -6047,7 +6122,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     }
 
     const productionId = uid();
-    const ok = commitInventoryChange('Realisasi produksi bakery', () => {
+    const ok = await commitInventoryChange('Realisasi produksi bakery', () => {
       const recipeSnapshot = createProductionRecipeSnapshot(r, db.materials);
       const rawCostRows = [];
       for (const [matId, needed] of materialNeeds.entries()) {
@@ -6231,7 +6306,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   }
 
   document.getElementById('tx-budget-category').addEventListener('change', updateGeneralExpensePaymentVisibility);
-  document.getElementById('form-general-tx').addEventListener('submit', (e) => {
+  document.getElementById('form-general-tx').addEventListener('submit', async (e) => {
     e.preventDefault();
     const cat = document.getElementById('tx-budget-category').value;
     const date = document.getElementById('tx-date').value || todayStr();
@@ -6283,7 +6358,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       return;
     }
 
-    const committed = commitDatabaseChange('Transaksi kas, beban, modal, atau aset', () => {
+    const committed = await commitDatabaseChange('Transaksi kas, beban, modal, atau aset', () => {
       db.ledger.push({
         id: uid(), date, desc, category: cat, debitAccount, creditAccount, amount,
         paymentStatus: cat.startsWith('Beban ') ? (creditAccount === EXPENSE_PAYABLE_ACCOUNT ? 'UNPAID' : 'PAID') : undefined
@@ -6342,7 +6417,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       </div>`;
   }
 
-  function repairLedgerDate(entryId, dateInputId, noteInputId) {
+  async function repairLedgerDate(entryId, dateInputId, noteInputId) {
     const matches = (db.ledger || []).filter(entry => entry.id === entryId);
     if (matches.length !== 1) { alert('Jurnal tidak ditemukan atau ID-nya tidak unik. Tidak ada perubahan yang disimpan.'); return false; }
     const entry = matches[0];
@@ -6357,7 +6432,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       Number.isFinite(Date.parse(`${oldDate}T00:00:00Z`)) && new Date(`${oldDate}T00:00:00Z`).toISOString().slice(0, 10) === oldDate;
     if (oldDateValid) { alert('Tanggal jurnal sudah valid. Muat ulang laporan sebelum mengubah transaksi lain.'); return false; }
     if (!confirm(`Perbaiki tanggal jurnal “${entry.desc || entry.id}” dari “${oldDate || 'kosong'}” menjadi ${date} berdasarkan bukti berikut?\n\n${evidence}\n\nPerubahan dapat mengubah periode laporan keuangan.`)) return false;
-    return commitDatabaseChange('Perbaikan tanggal jurnal terverifikasi', () => {
+    return await commitDatabaseChange('Perbaikan tanggal jurnal terverifikasi', () => {
       const current = db.ledger.filter(row => row.id === entryId);
       if (current.length !== 1 || current[0].date !== oldDate) throw new Error('Jurnal berubah sejak formulir dibuka. Muat ulang dan verifikasi kembali.');
       current[0].date = date;
@@ -6488,11 +6563,45 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       if (mat && (mat.category === 'KEMASAN' || mat.category === 'PELENGKAP')) prodPackUsed += val;
       else prodRawMatUsed += val;
     });
-    const totalProdCostPeriod = prodRawMatUsed + prodPackUsed;
+    const inPeriod = date => (!start || String(date || '') >= start) && (!end || String(date || '') <= end);
+    const productionRows = (db.productions || []).filter(p => inPeriod(p.date));
+    const productionCost = p => {
+      const b = p.costBreakdown || {};
+      const parts = ['materialCost', 'packagingCost', 'laborCost', 'overheadCost'].map(k => Number(b[k]));
+      const fromBreakdown = parts.every(Number.isFinite) ? parts.reduce((sum, value) => sum + value, 0) : NaN;
+      return Number.isFinite(Number(p.totalHpp)) ? Number(p.totalHpp) : fromBreakdown;
+    };
+    // The production record is the canonical capitalized total. Inventory issue
+    // movements above are a component breakdown and must not be added again.
+    const totalProdCostPeriod = roundRupiah(productionRows.reduce((sum, p) => sum + (Number.isFinite(productionCost(p)) ? productionCost(p) : 0), 0));
+    const prodDirectPackagingUsed = roundRupiah(productionRows.reduce((sum, p) => sum + Math.max(0, Number(p.costBreakdown?.packagingCost) || 0), 0));
+    const prodLaborUsed = roundRupiah(productionRows.reduce((sum, p) => sum + Math.max(0, Number(p.costBreakdown?.laborCost) || 0), 0));
+    const prodOverheadUsed = roundRupiah(productionRows.reduce((sum, p) => sum + Math.max(0, Number(p.costBreakdown?.overheadCost) || 0), 0));
+    const fgMovements = (db.finishedGoodsMovements || []).filter(m => ['OPENING_BALANCE', 'PRODUCTION_RECEIPT', 'SALE_ISSUE', 'SALE_RETURN', 'SPOILAGE_ISSUE'].includes(m.type));
+    const fgValue = (rows, cutoff) => rows.filter(m => !cutoff || String(m.date || '') <= cutoff).reduce((sum, m) => {
+      const value = Math.abs(Number(m.value) || 0);
+      return sum + (m.type === 'SALE_ISSUE' || m.type === 'SPOILAGE_ISSUE' ? -value : value);
+    }, 0);
+    const openingFinishedSubledger = start ? fgValue(fgMovements.filter(m => String(m.date || '') < start)) : 0;
+    const endingFinishedSubledger = fgValue(fgMovements, end || '9999-12-31');
+    const finishedProductionReceipts = roundRupiah(fgMovements.filter(m => m.type === 'PRODUCTION_RECEIPT' && inPeriod(m.date)).reduce((sum, m) => sum + (Number(m.value) || 0), 0));
+    const finishedSalesReturns = roundRupiah(fgMovements.filter(m => m.type === 'SALE_RETURN' && inPeriod(m.date)).reduce((sum, m) => sum + (Number(m.value) || 0), 0));
+    const finishedSpoilage = roundRupiah(fgMovements.filter(m => m.type === 'SPOILAGE_ISSUE' && inPeriod(m.date)).reduce((sum, m) => sum + Math.abs(Number(m.value) || 0), 0));
+    const finishedSalesIssues = roundRupiah(fgMovements.filter(m => m.type === 'SALE_ISSUE' && inPeriod(m.date)).reduce((sum, m) => sum + Math.abs(Number(m.value) || 0), 0));
+    const finishedGoodsReconciliationDifference = roundRupiah(endingFinishedSubledger - invFin);
+    const productionReceiptDifference = roundRupiah(totalProdCostPeriod - finishedProductionReceipts);
+    const finishedHppSubledger = roundRupiah(finishedSalesIssues - finishedSalesReturns);
+    const finishedHppLedgerDifference = roundRupiah(finishedHppSubledger - cogs);
+    const finishedGoodsRollforwardDifference = roundRupiah(
+      openingFinishedSubledger + finishedProductionReceipts + finishedSalesReturns - finishedSpoilage - finishedSalesIssues - endingFinishedSubledger
+    );
 
     return {
       salesRev, otherRev, roundingRevenue, cancellationFeeRevenue, totalRevenue, cogs, grossProfit, expenseRows, totalOpex, netProfit,
-      prodRawMatUsed, prodPackUsed, totalProdCostPeriod,
+      prodRawMatUsed, prodPackUsed, prodDirectPackagingUsed, prodLaborUsed, prodOverheadUsed, totalProdCostPeriod,
+      openingFinishedSubledger, finishedProductionReceipts, finishedSalesReturns, finishedSpoilage, finishedSalesIssues,
+      endingFinishedSubledger, finishedGoodsReconciliationDifference, productionReceiptDifference,
+      finishedHppSubledger, finishedHppLedgerDifference, finishedGoodsRollforwardDifference,
       cumulativeNetProfit, reportStart: start, reportEnd: end, openingCash,
       cash, receivables, invRaw, invFin, equipment, totalAssets,
       payable, expensePayable, customerDeposit, ownerCapital, openingEquityAdjustment, prive, totalLiabAndEquity,
@@ -6579,10 +6688,24 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       ${st.cancellationFeeRevenue > 0 ? `<tr><td>Pendapatan Biaya Pembatalan PO</td><td class="num">${rp(st.cancellationFeeRevenue)}</td></tr>` : ''}
       <tr><td><strong>Total Pendapatan</strong></td><td class="num"><strong>${rp(st.totalRevenue)}</strong></td></tr>
       <tr class="sec-row"><td colspan="2">HARGA POKOK PRODUKSI & PENJUALAN (HPP)</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• Saldo awal persediaan produk jadi (subledger)</td><td class="num" style="color:var(--text-muted);">${rp(st.openingFinishedSubledger)}</td></tr>
       <tr><td style="padding-left:12px; color:var(--text-muted);">• Pemakaian Bahan Baku Adonan (Produksi Dapur)</td><td class="num" style="color:var(--text-muted);">${rp(st.prodRawMatUsed)}</td></tr>
       <tr><td style="padding-left:12px; color:var(--text-muted);">• Pemakaian Kemasan Produksi (Dari Gudang)</td><td class="num" style="color:var(--text-muted);">${rp(st.prodPackUsed)}</td></tr>
-      <tr><td style="padding-left:12px;">Total Nilai Produksi Masuk Etalase</td><td class="num">${rp(st.totalProdCostPeriod)}</td></tr>
-      <tr><td style="padding-left:12px; color:var(--success);">• Nilai Stok Produk Jadi Masih di Etalase (Belum Terjual)</td><td class="num" style="color:var(--success);">(${rp(st.invFin)})</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• Kemasan langsung resep (bukan kemasan gudang)</td><td class="num" style="color:var(--text-muted);">${rp(st.prodDirectPackagingUsed)}</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• Tenaga kerja langsung yang dialokasikan</td><td class="num" style="color:var(--text-muted);">${rp(st.prodLaborUsed)}</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• Overhead produksi yang dialokasikan</td><td class="num" style="color:var(--text-muted);">${rp(st.prodOverheadUsed)}</td></tr>
+      <tr><td style="padding-left:12px;"><strong>Total biaya produksi dikapitalisasi (catatan batch)</strong></td><td class="num"><strong>${rp(st.totalProdCostPeriod)}</strong></td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• Nilai mutasi hasil produksi masuk (subledger)</td><td class="num" style="color:var(--text-muted);">${rp(st.finishedProductionReceipts)}</td></tr>
+      <tr><td style="padding-left:12px; color:${st.productionReceiptDifference === 0 ? 'var(--success)' : 'var(--danger)'};">Selisih catatan batch dengan mutasi produksi</td><td class="num" style="color:${st.productionReceiptDifference === 0 ? 'var(--success)' : 'var(--danger)'};">${rp(st.productionReceiptDifference)}</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• Retur penjualan masuk persediaan</td><td class="num" style="color:var(--text-muted);">${rp(st.finishedSalesReturns)}</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• Produk rusak/kedaluwarsa (subledger)</td><td class="num" style="color:var(--text-muted);">(${rp(st.finishedSpoilage)})</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">• HPP barang keluar karena penjualan (subledger)</td><td class="num" style="color:var(--text-muted);">(${rp(st.finishedSalesIssues)})</td></tr>
+      <tr><td style="padding-left:12px; color:var(--success);">• Nilai stok produk jadi akhir (subledger)</td><td class="num" style="color:var(--success);">${rp(st.endingFinishedSubledger)}</td></tr>
+      <tr><td style="padding-left:12px; color:${st.finishedGoodsRollforwardDifference === 0 ? 'var(--success)' : 'var(--danger)'};">Selisih rekonsiliasi saldo awal dan mutasi produk jadi</td><td class="num" style="color:${st.finishedGoodsRollforwardDifference === 0 ? 'var(--success)' : 'var(--danger)'};">${rp(st.finishedGoodsRollforwardDifference)}</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">Saldo persediaan produk jadi di buku besar</td><td class="num" style="color:var(--text-muted);">${rp(st.invFin)}</td></tr>
+      <tr><td style="padding-left:12px; color:${st.finishedGoodsReconciliationDifference === 0 ? 'var(--success)' : 'var(--danger)'};">Selisih subledger dengan buku besar</td><td class="num" style="color:${st.finishedGoodsReconciliationDifference === 0 ? 'var(--success)' : 'var(--danger)'};">${rp(st.finishedGoodsReconciliationDifference)}</td></tr>
+      <tr><td style="padding-left:12px; color:var(--text-muted);">HPP bersih keluar menurut mutasi produk jadi</td><td class="num" style="color:var(--text-muted);">${rp(st.finishedHppSubledger)}</td></tr>
+      <tr><td style="padding-left:12px; color:${st.finishedHppLedgerDifference === 0 ? 'var(--success)' : 'var(--danger)'};">Selisih HPP mutasi dengan buku besar</td><td class="num" style="color:${st.finishedHppLedgerDifference === 0 ? 'var(--success)' : 'var(--danger)'};">${rp(st.finishedHppLedgerDifference)}</td></tr>
       <tr><td><strong>HPP Produk & Paket Terjual (Pengurang Omzet)</strong></td><td class="num" style="color:var(--danger);"><strong>(${rp(st.cogs)})</strong></td></tr>
       <tr><td><strong>Laba Kotor (Gross Profit)</strong></td><td class="num"><strong>${rp(st.grossProfit)}</strong></td></tr>
       <tr class="sec-row"><td colspan="2">BEBAN OPERASIONAL, KEMASAN KASIR & PENYUSUTAN</td></tr>
@@ -6922,10 +7045,24 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       ['TOTAL PENDAPATAN USAHA', st.totalRevenue],
       ['', ''],
       ['HARGA POKOK PRODUKSI & PENJUALAN (HPP)', ''],
+      ['  • Saldo awal produk jadi (subledger)', st.openingFinishedSubledger],
       ['  • Pemakaian Bahan Baku Adonan (Produksi Dapur)', st.prodRawMatUsed],
       ['  • Pemakaian Kemasan Produksi (Dari Gudang)', st.prodPackUsed],
-      ['  Total Nilai Produksi Masuk Etalase', st.totalProdCostPeriod],
-      ['  • Nilai Stok Produk Jadi Masih di Etalase (Belum Terjual)', -st.invFin],
+      ['  • Kemasan langsung resep (di luar kemasan gudang)', st.prodDirectPackagingUsed],
+      ['  • Tenaga kerja langsung yang dialokasikan', st.prodLaborUsed],
+      ['  • Overhead produksi yang dialokasikan', st.prodOverheadUsed],
+      ['  TOTAL BIAYA PRODUKSI DIKAPITALISASI (catatan batch)', st.totalProdCostPeriod],
+      ['  • Nilai mutasi hasil produksi masuk (subledger)', st.finishedProductionReceipts],
+      ['  SELISIH CATATAN BATCH DENGAN MUTASI PRODUKSI', st.productionReceiptDifference],
+      ['  • Retur penjualan masuk persediaan (subledger)', st.finishedSalesReturns],
+      ['  • Produk rusak/kedaluwarsa (subledger)', -st.finishedSpoilage],
+      ['  • HPP barang keluar karena penjualan (subledger)', -st.finishedSalesIssues],
+      ['  Saldo akhir produk jadi (subledger)', st.endingFinishedSubledger],
+      ['  SELISIH REKONSILIASI SALDO AWAL DAN MUTASI PRODUK JADI', st.finishedGoodsRollforwardDifference],
+      ['  Saldo persediaan produk jadi (buku besar)', st.invFin],
+      ['  SELISIH SUBLEDGER DENGAN BUKU BESAR', st.finishedGoodsReconciliationDifference],
+      ['  HPP bersih keluar menurut mutasi produk jadi', st.finishedHppSubledger],
+      ['  SELISIH HPP MUTASI DENGAN BUKU BESAR', st.finishedHppLedgerDifference],
       ['HPP Produk & Paket Terjual (Pengurang Omzet)', -st.cogs],
       ['LABA KOTOR (GROSS PROFIT)', st.grossProfit],
       ['', ''],
@@ -7053,18 +7190,32 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     XLSX.utils.book_append_sheet(wb, styleAndFormatWorksheet(XLSX.utils.json_to_sheet(movementData)), 'Mutasi Gudang');
 
     // 8. SHEET RIWAYAT PRODUKSI DAPUR
-    const productionData = db.productions.length ? db.productions.map((p, idx) => ({
+    const productionData = db.productions.length ? db.productions.map((p, idx) => {
+      const movements = (db.stockMovements || []).filter(m => m.type === 'PRODUCTION_ISSUE' && m.referenceId === p.id);
+      const rawMaterialCost = movements.filter(m => {
+        const material = db.materials.find(x => x.id === m.materialId);
+        return !material || !['KEMASAN', 'PELENGKAP'].includes(material.category);
+      }).reduce((sum, m) => sum + (Number(m.value) || 0), 0);
+      const warehousePackagingCost = movements.filter(m => {
+        const material = db.materials.find(x => x.id === m.materialId);
+        return material && ['KEMASAN', 'PELENGKAP'].includes(material.category);
+      }).reduce((sum, m) => sum + (Number(m.value) || 0), 0);
+      return ({
       No: idx + 1,
       Tanggal: p.date,
       Nama_Produk_Kue: p.recipeName,
       Jumlah_Batch: Number(p.batches),
       Hasil_Jadi_Aktual: Number(p.actualYield),
       Satuan: p.yieldUnit,
-      Biaya_Bahan_Adonan_Rp: Number(p.costBreakdown?.materialCost ?? p.totalHpp ?? 0),
-      Biaya_Kemasan_Produksi_Rp: Number(p.costBreakdown?.packagingCost ?? 0),
+      Biaya_Bahan_Baku_Rp: rawMaterialCost,
+      Kemasan_Dari_Gudang_Rp: warehousePackagingCost,
+      Kemasan_Langsung_Resep_Rp: Number(p.costBreakdown?.packagingCost ?? 0),
+      Tenaga_Kerja_Rp: Number(p.costBreakdown?.laborCost ?? 0),
+      Overhead_Rp: Number(p.costBreakdown?.overheadCost ?? 0),
       Total_HPP_Produksi_Rp: Number(p.totalHpp),
       HPP_Per_Satuan_Rp: Math.round(Number(p.unitHpp))
-    })) : [{ No: 1, Tanggal: todayStr(), Nama_Produk_Kue: 'Belum ada riwayat produksi', Jumlah_Batch: 0, Hasil_Jadi_Aktual: 0, Satuan: '-', Biaya_Bahan_Adonan_Rp: 0, Biaya_Kemasan_Produksi_Rp: 0, Total_HPP_Produksi_Rp: 0, HPP_Per_Satuan_Rp: 0 }];
+      });
+    }) : [{ No: 1, Tanggal: todayStr(), Nama_Produk_Kue: 'Belum ada riwayat produksi', Jumlah_Batch: 0, Hasil_Jadi_Aktual: 0, Satuan: '-', Biaya_Bahan_Baku_Rp: 0, Kemasan_Dari_Gudang_Rp: 0, Kemasan_Langsung_Resep_Rp: 0, Tenaga_Kerja_Rp: 0, Overhead_Rp: 0, Total_HPP_Produksi_Rp: 0, HPP_Per_Satuan_Rp: 0 }];
     XLSX.utils.book_append_sheet(wb, styleAndFormatWorksheet(XLSX.utils.json_to_sheet(productionData)), 'Riwayat Produksi');
 
     // 9. SHEET MUTASI PRODUK JADI
@@ -7148,7 +7299,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   }
 
   // ==================== DATA DEMO, BACKUP, RESTORE & RESET ====================
-  function loadDemoData() {
+  async function loadDemoData() {
     if (databaseHasBusinessData() && !confirm('Data Contoh Bakery akan MENGGANTI seluruh data usaha saat ini. Pastikan Anda sudah membuat backup. Lanjutkan?')) return;
 
     const previousDatabaseJson = JSON.stringify(db);
@@ -7387,7 +7538,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       db.invoices[0].costBreakdownVersion = 1;
     }
 
-    if (!saveDB('Memuat data contoh bakery')) {
+    if (!await saveDB('Memuat data contoh bakery')) {
       try { db = JSON.parse(previousDatabaseJson); renderAll(); }
       catch (rollbackError) { console.error('Pemulihan data sebelum memuat contoh gagal:', rollbackError); }
       alert('Data contoh gagal disimpan. Data usaha sebelumnya dipulihkan; pastikan ruang penyimpanan tersedia sebelum mencoba lagi.');
@@ -7487,38 +7638,38 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     return { restored, backupLabel };
   }
 
-  function commitBackupRestore(restored) {
-    const previousDb = db;
-    const previousSerialized = localStorage.getItem(DB_KEY);
-    // Store the exact active bytes before changing either memory or localStorage.
-    localStorage.setItem(DB_PRE_RESTORE_KEY, previousSerialized ?? JSON.stringify(previousDb));
-    try {
-      db = restored;
-      db.auditLog.push({ id: uid(), at: new Date().toISOString(), action: 'Pemulihan backup', entity: 'database', source: 'restore' });
-      if (!saveDB('Pemulihan backup dari file', { allowRecoveryReplace: true, skipCloudSync: true })) {
-        throw new Error('Restore dibatalkan karena database tidak berhasil disimpan.');
-      }
-      return true;
-    } catch (err) {
-      db = previousDb;
-      let storageRecovered = false;
+  async function commitBackupRestore(restored) {
+    return withDatabaseWriteLock('Pemulihan backup', async () => {
+      const previousDb = db;
+      const previousSerialized = localStorage.getItem(DB_KEY);
       try {
-        if (previousSerialized === null) localStorage.removeItem(DB_KEY);
-        else localStorage.setItem(DB_KEY, previousSerialized);
-        storageRecovered = true;
-      } catch (storageError) {
-        console.error('Gagal memulihkan data aktif setelah restore:', storageError);
+        localStorage.setItem(DB_PRE_RESTORE_KEY, previousSerialized ?? JSON.stringify(previousDb));
+        db = restored;
+        db.auditLog.push({ id: uid(), at: new Date().toISOString(), action: 'Pemulihan backup', entity: 'database', source: 'restore' });
+        if (!saveDBUnlocked('Pemulihan backup dari file', { allowRecoveryReplace: true, skipCloudSync: true })) {
+          throw new Error('Restore dibatalkan karena database tidak berhasil disimpan.');
+        }
+        return true;
+      } catch (err) {
+        db = previousDb;
+        let storageRecovered = false;
+        try {
+          if (previousSerialized === null) localStorage.removeItem(DB_KEY);
+          else localStorage.setItem(DB_KEY, previousSerialized);
+          dbPersistedSnapshot = previousSerialized;
+          storageRecovered = true;
+        } catch (storageError) { console.error('Gagal memulihkan data aktif setelah restore:', storageError); }
+        if (storageRecovered) {
+          try { localStorage.removeItem(DB_PRE_RESTORE_KEY); } catch (cleanupError) { console.error('Gagal membersihkan salinan restore:', cleanupError); }
+        }
+        try { renderAll(); } catch (renderError) { console.error('Gagal memperbarui layar setelah restore dibatalkan:', renderError); }
+        const recoveryHint = storageRecovered ? 'Data sebelumnya sudah dipulihkan.' : 'Salinan darurat sebelum restore tetap tersimpan untuk pemulihan manual.';
+        throw new Error(`${err.message} ${recoveryHint}`);
       }
-      if (storageRecovered) {
-        try { localStorage.removeItem(DB_PRE_RESTORE_KEY); } catch (cleanupError) { console.error('Gagal membersihkan salinan restore:', cleanupError); }
-      }
-      try { renderAll(); } catch (renderError) { console.error('Gagal memperbarui layar setelah restore dibatalkan:', renderError); }
-      const recoveryHint = storageRecovered ? 'Data sebelumnya sudah dipulihkan.' : 'Salinan darurat sebelum restore tetap tersimpan untuk pemulihan manual.';
-      throw new Error(`${err.message} ${recoveryHint}`);
-    }
+    });
   }
 
-  function importBackupJSON(e) {
+  async function importBackupJSON(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
     if (file.size > 20 * 1024 * 1024) {
@@ -7528,7 +7679,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     }
 
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const parsed = JSON.parse(ev.target.result);
         const { restored, backupLabel } = validateBackupPayload(parsed);
@@ -7543,7 +7694,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
         ].join('\n');
         if (!confirm(`Data saat ini akan diganti dengan isi backup berikut:\n\n${summary}\n\nAplikasi akan menyimpan salinan data saat ini sebelum restore. Lanjutkan?`)) return;
 
-        commitBackupRestore(restored);
+        if (!await commitBackupRestore(restored)) throw new Error('Tab lain memperbarui database atau penyimpanan gagal; muat ulang sebelum restore.');
         showToast('✓ Backup berhasil dipulihkan dan divalidasi.');
       } catch (err) {
         console.error('Backup restore error:', err);
@@ -7559,19 +7710,24 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     reader.readAsText(file);
   }
 
-  function resetAllData() {
+  async function resetAllData() {
     if (dbLoadBlocked) {
       showToast('⚠️ Reset dikunci sampai database dipulihkan dari backup tervalidasi.');
       return;
     }
     if (!confirm('PERINGATAN: Semua data toko, bahan, resep, pelanggan, dan laporan akan dihapus. Buat salinan darurat sebelum reset. Lanjutkan?')) return;
-    try { localStorage.setItem(DB_PRE_RESET_KEY, JSON.stringify(db)); }
-    catch (err) {
-      alert('Tidak dapat membuat salinan darurat. Reset dibatalkan untuk melindungi data Anda.');
-      return;
-    }
-    localStorage.removeItem(DB_KEY);
-    location.reload();
+    const reset = await withDatabaseWriteLock('Reset database lokal', async () => {
+      try { localStorage.setItem(DB_PRE_RESET_KEY, JSON.stringify(db)); }
+      catch (err) {
+        alert('Tidak dapat membuat salinan darurat. Reset dibatalkan untuk melindungi data Anda.');
+        return false;
+      }
+      localStorage.removeItem(DB_KEY);
+      dbPersistedSnapshot = null;
+      location.reload();
+      return true;
+    });
+    if (!reset) showToast('Reset dibatalkan karena database berubah atau kunci penulisan tidak tersedia.');
   }
 
   // ==================== RENDER SEMUA UI ====================
@@ -7589,7 +7745,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
               <div class="list-item-top">
                 <div>
                   <div class="item-name">${escapeHtml(m.name)} <span class="pill pill-neutral" style="margin-left:4px;">${escapeHtml(getMaterialCategoryLabel(m.category))}</span></div>
-                  <div class="item-meta">Biaya rata-rata bergerak: <strong>${rpUnitCost(m.avgCost)} / ${escapeHtml(m.unit)}</strong> • Nilai Stok: <strong>${rp(m.stock * m.avgCost)}</strong></div>
+                  <div class="item-meta">${m.costSource === 'AI_ESTIMATE' ? 'Estimasi AI' : 'Biaya rata-rata bergerak'}: <strong>${rpUnitCost(m.avgCost)} / ${escapeHtml(m.unit)}</strong>${m.costSource === 'AI_ESTIMATE' ? ' • belum diverifikasi dari pembelian' : ''} • Nilai Stok: <strong>${rp(m.stock * m.avgCost)}</strong></div>
                 </div>
                 <span class="pill ${isLow ? 'pill-low' : 'pill-ok'}">${fmtNum(m.stock)} ${escapeHtml(m.unit)}</span>
               </div>
@@ -7689,7 +7845,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
                 <div><span style="color:var(--text-muted);">Harga Jual</span><br><strong style="color:var(--primary);">${rp(r.sellPrice)}</strong></div>
                 <div><span style="color:var(--text-muted);">Laba Kotor Estimasi</span><br><strong style="color:${profitPerUnit >= 0 ? 'var(--success)' : 'var(--danger)'};">${rp(profitPerUnit)}</strong></div>
               </div>
-              ${!m.valid ? `<div class="helper-text" style="color:var(--danger);">Perlu perbaikan: ${escapeHtml(m.errors.join(' '))}</div>` : `<div class="helper-text">HPP estimasi mengikuti harga rata-rata bahan saat ini. HPP stok aktual mengikuti biaya batch yang sudah diproduksi.</div>`}
+              ${!m.valid ? `<div class="helper-text" style="color:var(--danger);">Perlu perbaikan: ${escapeHtml(m.errors.join(' '))}</div>` : `<div class="helper-text">HPP resep mengikuti harga rata-rata bahan saat ini. ${m.estimatedMaterialCount ? `<strong style="color:var(--warning);">${m.estimatedMaterialCount} bahan memakai estimasi AI; verifikasi dengan harga pembelian aktual.</strong> ` : ''}HPP stok aktual mengikuti biaya batch yang sudah diproduksi.</div>`}
               <div class="item-actions">
                 <button class="btn btn-sm btn-outline" onclick="${inlineCall(isBundle ? 'openBundleForm' : 'openRecipeForm', r.id)}">✏️ Edit</button>
                 <button class="btn btn-sm btn-outline" onclick="${inlineCall('duplicateRecipe', r.id)}">📋 Duplikat</button>
@@ -7981,7 +8137,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
 
   (function applyAuditOverrides() {
     document.getElementById('return-mat-name')?.addEventListener('change', updateReturnMaterialEstimate);
-    document.getElementById('form-edit-ledger')?.addEventListener('submit', (e) => {
+    document.getElementById('form-edit-ledger')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const id = document.getElementById('edit-ledger-id').value;
       const cat = document.getElementById('edit-ledger-category').value;
@@ -7997,7 +8153,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       else if (cat === 'Pelunasan Hutang Supplier') { debitAccount = 'Hutang Supplier'; }
       else if (cat === 'Pelunasan Hutang Biaya') { debitAccount = EXPENSE_PAYABLE_ACCOUNT; }
       else if (cat.startsWith('Beban ') && payStatus === 'UNPAID') { creditAccount = EXPENSE_PAYABLE_ACCOUNT; }
-      const ok = commitDatabaseChange(`Koreksi transaksi buku besar (${reason})`, () => {
+      const ok = await commitDatabaseChange(`Koreksi transaksi buku besar (${reason})`, () => {
         const entry = db.ledger.find(x => x.id === id);
         if (!entry) throw new Error('Transaksi tidak ditemukan.');
         entry.editHistory = Array.isArray(entry.editHistory) ? entry.editHistory : [];
@@ -8035,7 +8191,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       if (!allowed.includes(packSelect.value)) packSelect.value = allowed[0] || '';
       updatePurchasePreview();
     });
-    newBuyForm.addEventListener('submit', (e) => {
+    newBuyForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const category = document.getElementById('mat-category')?.value || 'BAHAN_BAKU';
       const name = document.getElementById('mat-name').value.trim().replace(/\s+/g, ' ');
@@ -8062,7 +8218,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       const oldAvgCost = existing ? Number(existing.avgCost) : 0;
       const valuation = calculateMovingWeightedAverage(oldStock, oldAvgCost, addedStock, netPurchaseCost);
       const journalId = uid();
-      const ok = commitInventoryChange('Pembelian stok gudang', () => {
+      const ok = await commitInventoryChange('Pembelian stok gudang', () => {
         let material = existing;
         if (!material) {
           material = { id: uid(), name, category, unit, baseUnit: unit, costMethod: 'moving_weighted_average', stock: 0, avgCost: 0, minStock };
@@ -8071,6 +8227,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
         material.category = category;
         material.stock = valuation.endingQty;
         material.avgCost = valuation.averageUnitCost;
+        material.costSource = 'ACTUAL';
         material.minStock = minStock;
         const creditAccount = payMethod === 'Kas' ? 'Kas & Bank' : (payMethod === 'Modal' ? 'Modal Pemilik' : 'Hutang Supplier');
         db.ledger.push({
@@ -8093,7 +8250,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const newRetForm = retForm.cloneNode(true);
     retForm.parentNode.replaceChild(newRetForm, retForm);
     document.getElementById('return-mat-name')?.addEventListener('change', updateReturnMaterialEstimate);
-    newRetForm.addEventListener('submit', (e) => {
+    newRetForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = document.getElementById('return-mat-name').value.trim().replace(/\s+/g, ' ');
       const quantity = Number(document.getElementById('return-mat-qty').value);
@@ -8115,7 +8272,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       const returnValue = stockAfter <= 1e-7 ? valueBefore : Math.min(valueBefore, customValue);
       const valueAfter = stockAfter <= 1e-7 ? 0 : Math.max(0, valueBefore - returnValue);
       const journalId = uid();
-      const ok = commitInventoryChange('Retur barang gudang ke supplier', () => {
+      const ok = await commitInventoryChange('Retur barang gudang ke supplier', () => {
         material.stock = stockAfter <= 1e-7 ? 0 : stockAfter;
         material.avgCost = material.stock > 0 ? (valueAfter / material.stock) : 0;
         const debitAcc = refundMethod === 'Kas' ? 'Kas & Bank' : 'Hutang Supplier';
@@ -8140,7 +8297,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     const prodForm = document.getElementById('form-production');
     const newProdForm = prodForm.cloneNode(true);
     prodForm.parentNode.replaceChild(newProdForm, prodForm);
-    newProdForm.addEventListener('submit', (e) => {
+    newProdForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const recId = document.getElementById('prod-recipe-id').value;
       const batches = Number(document.getElementById('prod-batches').value);
@@ -8169,7 +8326,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
         }
       }
       const productionId = uid();
-      const ok = commitInventoryChange('Realisasi produksi dapur', () => {
+      const ok = await commitInventoryChange('Realisasi produksi dapur', () => {
         const recipeSnapshot = createProductionRecipeSnapshot(r, db.materials);
         let totalRawAndPackCost = 0;
         for (const [matId, needed] of materialNeeds.entries()) {
@@ -8197,6 +8354,20 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
         const extraAllocatedTotal = recipePackCost + recipeLaborCost + recipeOverheadCost;
 
         const totalProdHpp = roundRupiah(totalRawAndPackCost + extraAllocatedTotal);
+        const allocItems = [
+          { amount: recipePackCost, acc: 'Beban Kemasan & Perlengkapan', label: 'Kemasan resep' },
+          { amount: recipeLaborCost, acc: 'Beban Gaji & Upah', label: 'Tenaga kerja langsung' },
+          { amount: recipeOverheadCost, acc: r.overheadAccount || 'Beban Listrik, Air & Gas', label: 'Overhead produksi' }
+        ];
+        const requirementsByAccount = new Map();
+        for (const item of allocItems) requirementsByAccount.set(item.acc, (requirementsByAccount.get(item.acc) || 0) + item.amount);
+        const shortfalls = [...requirementsByAccount.entries()].map(([account, required]) => ({
+          account, required: roundRupiah(required), available: Math.max(0, getLedgerAccountBalance(db.ledger, account))
+        })).filter(item => item.available + 0.001 < item.required);
+        if (shortfalls.length) {
+          const detail = shortfalls.map(x => `${x.account}: perlu ${rp(x.required)}, tersedia ${rp(x.available)}`).join('; ');
+          throw new Error(`Produksi dibatalkan karena biaya aktual belum tercatat (${detail}). Catat hanya biaya yang benar-benar terjadi lewat menu Transaksi, atau sesuaikan biaya resep dengan bukti aktual. Produksi tidak membuat pengeluaran kas atau hutang otomatis.`);
+        }
         const actualUnitHpp = totalProdHpp / actualYield;
         const oldFinishedStock = Number(r.finishedStock || 0);
         const oldFinishedHpp = resolveFinishedGoodsUnitHpp(r);
@@ -8228,32 +8399,14 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
             amount: roundRupiah(totalRawAndPackCost), referenceType: 'PRODUCTION', referenceId: productionId
           });
         }
-        const allocItems = [
-          { amount: recipePackCost, acc: 'Beban Kemasan & Perlengkapan', label: 'Alokasi Kemasan Resep' },
-          { amount: recipeLaborCost, acc: 'Beban Gaji & Upah', label: 'Alokasi Tenaga Kerja Langsung' },
-          { amount: recipeOverheadCost, acc: r.overheadAccount || 'Beban Listrik, Air & Gas', label: 'Alokasi Overhead Produksi' }
-        ];
         for (const item of allocItems) {
           if (item.amount > 0) {
-            const availBal = Math.max(0, getLedgerAccountBalance(db.ledger, item.acc));
-            const fromExpense = Math.min(availBal, item.amount);
-            const fromPayable = item.amount - fromExpense;
-            if (fromExpense > 0) {
-              db.ledger.push({
-                id: uid(), date: todayStr(),
-                desc: `${item.label} Produksi: ${r.name}`,
-                category: 'Persediaan Produk Jadi', debitAccount: 'Persediaan Produk Jadi', creditAccount: item.acc,
-                amount: roundRupiah(fromExpense), referenceType: 'PRODUCTION', referenceId: productionId
-              });
-            }
-            if (fromPayable > 0) {
-              db.ledger.push({
-                id: uid(), date: todayStr(),
-                desc: `${item.label} Produksi (Terutang): ${r.name}`,
-                category: 'Persediaan Produk Jadi', debitAccount: 'Persediaan Produk Jadi', creditAccount: EXPENSE_PAYABLE_ACCOUNT,
-                amount: roundRupiah(fromPayable), referenceType: 'PRODUCTION', referenceId: productionId
-              });
-            }
+            db.ledger.push({
+              id: uid(), date: todayStr(),
+              desc: `${item.label} Produksi: ${r.name}`,
+              category: 'Persediaan Produk Jadi', debitAccount: 'Persediaan Produk Jadi', creditAccount: item.acc,
+              amount: roundRupiah(item.amount), referenceType: 'PRODUCTION', referenceId: productionId
+            });
           }
         }
         db.productions.unshift({
@@ -8558,7 +8711,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
 
 <!-- Tombol Mengambang AI Asisten & Panduan BoQ -->
 <button type="button" id="ai-fab-btn" onclick="openAiCopilotModal()">
-  <span>🤖</span><span>Tanya AI & Panduan</span>
+  <span>📖</span><span>Panduan & AI</span>
 </button>
 
 <!-- Modal Drawer AI Asisten & BoQ Step-by-Step -->
@@ -8566,7 +8719,7 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
   <div class="ai-drawer-box">
     <div class="ai-header">
       <div>
-        <div style="font-size:0.95rem; font-weight:800;">🤖 AI Asisten & Auto-HPP <span style="background:#2E7D32; color:#FFF; font-size:0.65rem; padding:2px 6px; border-radius:8px; vertical-align:middle;">v22 Pro</span></div>
+        <div style="font-size:0.95rem; font-weight:800;">📖 Panduan & AI Asisten <span style="background:#757575; color:#FFF; font-size:0.65rem; padding:2px 6px; border-radius:8px; vertical-align:middle;">AI sementara nonaktif</span></div>
         <div style="font-size:0.7rem; color:#F6E8D7;" id="ai-engine-status-sub">Pemandu Step-by-Step, Analis HPP & Konsultan Resep</div>
       </div>
       <div style="display:flex; gap:5px;">
@@ -8576,19 +8729,15 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
       </div>
     </div>
 
-    <div id="ai-apikey-config-box" style="display:none; background:#FFF8E1; padding:10px 12px; border-bottom:1px solid #C88A4B; font-size:0.76rem;">
-      <div style="font-weight:700; color:#4A2C2A; margin-bottom:4px;">🔑 Pengaturan & Tes Kunci AI Cloud (Groq / Gemini)</div>
-      <div style="color:#7A6866; margin-bottom:6px;">Tempelkan kunci <strong>Groq (<code>gsk_...</code>)</strong> atau <strong>Gemini (<code>AIzaSy...</code>)</strong> di bawah lalu klik <strong>Simpan & Tes</strong>. Kunci otomatis disinkronkan ke Supabase agar seluruh pengguna aplikasi langsung aktif:</div>
-      <div style="display:grid; grid-template-columns:1fr auto; gap:6px;">
-        <input type="text" id="ai-custom-key-input" placeholder="Tempel gsk_... atau AIzaSy... di sini" autocomplete="off" spellcheck="false" style="padding:7px 10px; font-size:0.78rem; font-family:monospace;" />
-        <button type="button" class="btn btn-sm btn-accent" onclick="saveCustomAiApiKey()">Simpan & Tes</button>
-      </div>
-      <div id="ai-key-diag-msg" style="margin-top:6px; font-weight:700; color:#2E7D32;"></div>
+    <div id="ai-access-box" style="background:#FFF8E1; padding:10px 12px; border-bottom:1px solid #C88A4B; font-size:0.76rem;">
+      <div style="font-weight:700; color:#4A2C2A; margin-bottom:4px;">ℹ️ AI online sementara tidak aktif</div>
+      <div style="color:#7A6866; margin-bottom:6px;">Layanan AI sedang disiapkan agar akses pembeli terlindungi. Fitur keuangan lokal tetap dapat digunakan. Panduan cepat dan tur aplikasi di bawah tetap tersedia tanpa internet.</div>
+      <div id="ai-access-status" role="status" aria-live="polite" style="margin-top:6px; font-weight:700; color:#2E6860;"></div>
     </div>
 
     <div class="ai-quick-chips">
       <button type="button" class="ai-chip" style="background:#E8F5E9; border-color:#2E7D32; color:#1B5E20;" onclick="closeAiCopilotModal(); startInteractiveGuidedTour();">▶️ Mulai Tur Layar</button>
-      <button type="button" class="ai-chip" style="background:#FFF3E0; border-color:#EF6C00; color:#E65100;" onclick="sendQuestionToAiCopilot('Buatkan resep Roti Manis Lembut untuk 16 pcs dan masukkan ke HPP otomatis')">✨ Contoh Auto-Resep ke HPP</button>
+      <button type="button" class="ai-chip" style="background:#FFF3E0; border-color:#EF6C00; color:#E65100;" onclick="sendQuestionToAiCopilot('Buatkan resep Roti Manis Lembut untuk 16 pcs dan masukkan ke HPP otomatis')">✨ Contoh resep AI (sementara nonaktif)</button>
       <button type="button" class="ai-chip" onclick="askAiCopilotQuick('CARA_MULAI')">🧭 Cara Mulai Pakai</button>
       <button type="button" class="ai-chip" onclick="askAiCopilotQuick('CARA_GUDANG')">📦 Cara Input Gudang</button>
       <button type="button" class="ai-chip" onclick="askAiCopilotQuick('CARA_HPP')">🧁 Cara Hitung HPP & Paket</button>
@@ -8599,14 +8748,12 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
 
     <div class="ai-chat-body" id="ai-chat-history">
       <div class="ai-msg bot">
-        Halo! Saya <strong>Asisten AI & Auto-HPP Cake & Bakery Preneur (v22 Pro)</strong> 🧁.<br><br>
-        <strong>Fitur Baru!</strong> Anda bisa meminta resep atau menempelkan resep kue Anda di chat ini (contoh: <em>"Buatkan resep Donat Kentang 20 pcs dan masukkan ke HPP"</em>), lalu klik tombol hijau <strong>➕ Masukkan Resep Ini ke Menu HPP Otomatis</strong> yang muncul di bawah jawaban saya!<br><br>
-        Masih baru memakai aplikasi ini? Klik tombol hijau <strong>▶️ Mulai Tur Layar</strong> di atas untuk dipandu langkah demi langkah langsung di layar Anda.
+        AI online dan pembuatan resep otomatis sementara dinonaktifkan sampai login pembeli yang aman siap. Panduan cepat, analisis lokal, dan tur aplikasi masih dapat digunakan. Data keuangan pada perangkat ini tidak bergantung pada AI.
       </div>
     </div>
 
     <form class="ai-input-bar" onsubmit="return handleAiChatSubmit(event)">
-      <input type="text" id="ai-user-input" placeholder="Ketik pertanyaan cara pakai / resep / HPP..." autocomplete="off" required />
+      <input type="text" id="ai-user-input" placeholder="Gunakan panduan cepat; AI online sementara nonaktif" autocomplete="off" required />
       <button type="submit" id="ai-send-btn" class="btn btn-primary" style="width:auto; padding:10px 14px;">Kirim</button>
     </form>
   </div>
@@ -8910,277 +9057,56 @@ Pastikan nilai kartu bahan sudah diverifikasi dari opname fisik. Lanjutkan?`)) r
     navigator.storage.persist();
   }
 
-  // ==================== 3. MESIN AI ASISTEN, AUTO-IMPORT RESEP KE HPP & TUR INTERAKTIF LAYAR ====================
-  const AI_CUSTOM_KEY_STORAGE = "cake_bakery_preneur_custom_ai_key_v2";
-  const CLOUD_AI_KEY_CACHE = "cake_bakery_preneur_cloud_shared_ai_key_v1";
+  // ==================== PANDUAN LOKAL & TUR APLIKASI ====================
+  // Rilis keuangan ini tidak membawa endpoint/auth AI baru; integrasinya ada pada branch pengembangan.
   window._aiRecipePayloads = {};
 
-  const APP_BOQ_KNOWLEDGE_BASE = `
-PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
-1. URUTAN AWAL PENGGUNA BARU (5 LANGKAH MUDAH):
-   - Langkah 1 (Setor Modal Awal): Buka menu bawah [🛒 Kasir/Dapur] -> pilih sub-tab [💸 Kas/Beban] -> pilih pos "Setoran Modal Awal" -> isi nominal modal kas usaha Anda -> klik Simpan.
-   - Langkah 2 (Input Stok Gudang): Buka menu bawah [📦 Gudang] -> pilih Kategori (Bahan Baku Adonan / Kemasan / Pelengkap) -> ketik nama barang, satuan dasar (gr/ml/pcs), jumlah beli, isi per kemasan, total harga nota, dan metode bayar -> klik Simpan. Sistem otomatis menghitung harga rata-rata bergerak (Moving Average).
-   - Langkah 3 (Buat Resep & Hitung HPP): Buka menu bawah [🧁 HPP/Paket] -> klik [+ Resep Kue] -> isi nama kue, hasil jadi (yield), umur simpan (hari), dan komposisi bahan dari gudang -> atur target margin & harga jual -> klik Simpan. Jika jualan Snackbox/Hampers, klik [+ Paket Snackbox/Nampan].
-   - Langkah 4 (Catat Produksi Dapur): Saat Anda memanggang/membuat kue untuk dijual di etalase atau memenuhi PO, buka [🛒 Kasir/Dapur] -> pilih sub-tab [🔥 Produksi] -> pilih resep, jumlah batch, dan kemasan produksi dari gudang -> klik Proses Produksi. Stok bahan otomatis terpotong dan kue matang masuk ke stok Etalase Siap Jual!
-   - Langkah 5 (Jual di Kasir / Terima PO): Buka [🛒 Kasir/Dapur] -> sub-tab [🛒 Kasir & PO] -> pilih produk -> klik [+ Keranjang] -> pilih tipe "Ready Stock" (langsung ambil) atau "Pre-Order / PO" (kue dibuat nanti, bisa bayar DP atau Lunas) -> klik Simpan Transaksi & Cetak/Kirim Nota WA.
-`;
-
-  function cleanApiKeyString(raw) {
-    return String(raw || '').trim().replace(/^['"]+|['"]+$/g, '').replace(/\s+/g, '');
-  }
+  // Hapus kredensial AI lama dari browser tanpa menyentuh database usaha.
+  try {
+    ["cake_bakery_preneur_custom_ai_key_v2", "cake_bakery_preneur_custom_gemini_key_v1", "cake_bakery_preneur_cloud_shared_ai_key_v1"]
+      .forEach(key => localStorage.removeItem(key));
+  } catch (e) {}
 
   async function forceHardRefreshAppCache() {
     showToast('🔄 Membersihkan cache lama & memuat versi terbaru...');
     try {
       if ('serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
-        for (const r of regs) { await r.unregister(); }
+        for (const r of regs) {
+          const scriptUrl = new URL(r.active?.scriptURL || r.waiting?.scriptURL || r.installing?.scriptURL || '', location.href);
+          if (scriptUrl.origin === location.origin && scriptUrl.pathname.endsWith('/sw.js')) await r.unregister();
+        }
       }
       if ('caches' in window) {
         const keys = await caches.keys();
-        for (const k of keys) { await caches.delete(k); }
+        for (const k of keys) { if (k.startsWith('bakery-preneur-')) await caches.delete(k); }
       }
     } catch (e) {}
-    setTimeout(() => {
-      window.location.href = window.location.pathname + '?v=' + Date.now();
-    }, 300);
-  }
-
-  async function syncSharedAiKeyFromSupabase() {
-    if (!navigator.onLine) return null;
-    try {
-      const endpoint = `${SUPABASE_URL}/rest/v1/cloud_subscriptions?license_key=eq.MASTER-AI-CONFIG&select=store_name,payload`;
-      const res = await fetch(endpoint, {
-        method: 'GET',
-        headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-      });
-      if (res.ok) {
-        const rows = await res.json();
-        if (Array.isArray(rows) && rows.length > 0) {
-          const candidate = cleanApiKeyString(rows[0].store_name || rows[0].payload?.aiKey || '');
-          if (candidate && candidate.length > 15 && !candidate.startsWith('gsk_115J6')) {
-            localStorage.setItem(CLOUD_AI_KEY_CACHE, candidate);
-            return candidate;
-          }
-        }
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  async function publishSharedAiKeyToSupabase(newKey) {
-    if (!navigator.onLine || !newKey) return false;
-    try {
-      const checkRes = await fetch(`${SUPABASE_URL}/rest/v1/cloud_subscriptions?license_key=eq.MASTER-AI-CONFIG&select=license_key`, {
-        method: 'GET',
-        headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-      });
-      const existing = checkRes.ok ? await checkRes.json() : [];
-      let writeRes;
-      if (Array.isArray(existing) && existing.length > 0) {
-        writeRes = await fetch(`${SUPABASE_URL}/rest/v1/cloud_subscriptions?license_key=eq.MASTER-AI-CONFIG`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': SUPABASE_KEY,
-            'Authorization': `Bearer ${SUPABASE_KEY}`
-          },
-          body: JSON.stringify({ store_name: newKey, is_activated: true, payload: { aiKey: newKey } })
-        });
-      } else {
-        writeRes = await fetch(`${SUPABASE_URL}/rest/v1/cloud_subscriptions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': SUPABASE_KEY,
-            'Authorization': `Bearer ${SUPABASE_KEY}`
-          },
-          body: JSON.stringify({ license_key: 'MASTER-AI-CONFIG', store_name: newKey, is_activated: true, payload: { aiKey: newKey } })
-        });
-      }
-      if (!writeRes || !writeRes.ok) return false;
-      localStorage.setItem(CLOUD_AI_KEY_CACHE, newKey);
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  window.addEventListener('load', () => { syncSharedAiKeyFromSupabase(); });
-
-  function getActiveAiApiKey() {
-    try {
-      const custom = cleanApiKeyString(localStorage.getItem(AI_CUSTOM_KEY_STORAGE));
-      if (custom && !custom.startsWith('gsk_115J6')) return custom;
-      const legacy = cleanApiKeyString(localStorage.getItem("cake_bakery_preneur_custom_gemini_key_v1"));
-      if (legacy && !legacy.startsWith('gsk_115J6') && !legacy.startsWith('AQ.')) return legacy;
-      const cloudShared = cleanApiKeyString(localStorage.getItem(CLOUD_AI_KEY_CACHE));
-      if (cloudShared && !cloudShared.startsWith('gsk_115J6')) return cloudShared;
-    } catch (e) {}
-    return "";
-  }
-
-  const GROQ_ACTIVE_MODEL_CACHE = "cake_bakery_preneur_groq_model_v1";
-
-  function getCachedGroqModel() {
-    try { return localStorage.getItem(GROQ_ACTIVE_MODEL_CACHE) || "openai/gpt-oss-120b"; } catch (e) { return "openai/gpt-oss-120b"; }
-  }
-
-  function setCachedGroqModel(m) {
-    try { if (m) localStorage.setItem(GROQ_ACTIVE_MODEL_CACHE, m); } catch (e) {}
-  }
-
-  async function discoverAvailableGroqModels(apiKey) {
-    const preferred = [
-      getCachedGroqModel(),
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-      'meta-llama/llama-4-maverick-17b-128e-instruct',
-      'qwen/qwen3-32b',
-      'llama-3.3-70b-versatile',
-      'llama-3.1-8b-instant',
-      'gemma2-9b-it'
-    ];
-    try {
-      const res = await fetch('https://api.groq.com/openai/v1/models', {
-        method: 'GET',
-        headers: { 'Authorization': 'Bearer ' + apiKey }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const liveIds = (data?.data || [])
-          .map(x => x.id)
-          .filter(id => id && !/whisper|tts|guard|embed|playai|orpheus/i.test(id));
-        const ordered = [];
-        for (const p of preferred) {
-          if (liveIds.includes(p) && !ordered.includes(p)) ordered.push(p);
-        }
-        for (const id of liveIds) {
-          if (!ordered.includes(id)) ordered.push(id);
-        }
-        if (ordered.length > 0) return ordered;
-      }
-    } catch (e) {}
-    return [...new Set(preferred)];
-  }
-
-  // Endpoint Cloudflare Worker Proxy (Ganti jika memakai subdomain Worker berbeda)
-  const AI_CLOUDFLARE_WORKER_URL = "https://ai-keuangan.amndigitalsolution.my.id/api/chat";
-
-  function updateAiStatusHeaderBadge() {
-    const sub = document.getElementById('ai-engine-status-sub');
-    if (!sub) return;
-    sub.innerHTML = navigator.onLine
-      ? '🟢 <strong>Asisten Pintar BakeryPreneur</strong> • Siap Membantu'
-      : '🟡 <strong>Mode Offline</strong> • Panduan & Kamus Otomatis Aktif';
+    setTimeout(() => { window.location.href = window.location.pathname + '?v=' + Date.now(); }, 300);
   }
 
   function openAiCopilotModal() {
     document.getElementById('modal-ai-copilot')?.classList.add('open');
     updateAiStatusHeaderBadge();
-    syncSharedAiKeyFromSupabase().then((k) => { if (k) updateAiStatusHeaderBadge(); });
-    try {
-      const saved = getActiveAiApiKey();
-      const inp = document.getElementById('ai-custom-key-input');
-      if (inp) inp.value = saved;
-    } catch (e) {}
+    setAiAccessStatus('AI online sementara tidak aktif. Keuangan lokal dan panduan cepat tetap tersedia.');
   }
 
   function closeAiCopilotModal() {
     document.getElementById('modal-ai-copilot')?.classList.remove('open');
   }
 
-  function toggleAiApiKeyConfig() {
-    const box = document.getElementById('ai-apikey-config-box');
-    if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  function setAiAccessStatus(message = '') {
+    const el = document.getElementById('ai-access-status');
+    if (el) el.textContent = message || (!navigator.onLine ? 'Panduan dan keuangan lokal tersedia sesuai kemampuan perangkat.' : 'AI online sementara tidak aktif; panduan lokal tetap tersedia.');
   }
 
-  async function saveCustomAiApiKey() {
-    const inp = document.getElementById('ai-custom-key-input');
-    const diag = document.getElementById('ai-key-diag-msg');
-    const val = cleanApiKeyString(inp?.value || '');
-    if (!val) {
-      localStorage.removeItem(AI_CUSTOM_KEY_STORAGE);
-      localStorage.removeItem("cake_bakery_preneur_custom_gemini_key_v1");
-      updateAiStatusHeaderBadge();
-      if (diag) diag.textContent = 'Kunci dikosongkan. Menggunakan AI Cloud Publik.';
-      return;
-    }
-
-    if (diag) {
-      diag.style.color = '#EF6C00';
-      diag.textContent = '⏳ Mendeteksi model aktif & menguji kunci API ke server AI...';
-    }
-
-    localStorage.setItem(AI_CUSTOM_KEY_STORAGE, val);
-    localStorage.setItem("cake_bakery_preneur_custom_gemini_key_v1", val);
-
-    const testResult = await testDirectAiKeyConnection(val);
-    if (testResult.ok) {
-      await publishSharedAiKeyToSupabase(val);
-      updateAiStatusHeaderBadge();
-      if (diag) {
-        diag.style.color = '#2E7D32';
-        diag.textContent = '✓ BERHASIL! Terhubung ke model "' + (testResult.model || 'AI Cloud') + '" & disinkronkan ke Supabase.';
-      }
-      showToast('✓ Kunci AI aktif (' + (testResult.model || 'Cloud') + ')!');
-      setTimeout(() => { toggleAiApiKeyConfig(); }, 1400);
-    } else {
-      if (diag) {
-        diag.style.color = '#C62828';
-        diag.textContent = '❌ Gagal: ' + testResult.error;
-      }
-    }
+  function updateAiStatusHeaderBadge() {
+    const sub = document.getElementById('ai-engine-status-sub');
+    if (sub) sub.innerHTML = '⚪ <strong>AI online sementara tidak aktif</strong> • Panduan lokal tersedia';
   }
 
-  async function testDirectAiKeyConnection(apiKey) {
-    try {
-      if (apiKey.startsWith('gsk_')) {
-        const candidateModels = await discoverAvailableGroqModels(apiKey);
-        let lastErr = '';
-        for (const modelName of candidateModels.slice(0, 6)) {
-          const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
-            body: JSON.stringify({
-              model: modelName,
-              messages: [{ role: 'user', content: 'OK' }],
-              max_completion_tokens: 12
-            })
-          });
-          if (res.ok) {
-            setCachedGroqModel(modelName);
-            return { ok: true, model: modelName };
-          }
-          const errJson = await res.json().catch(() => ({}));
-          lastErr = errJson?.error?.message || ('HTTP ' + res.status);
-          if (res.status === 401) {
-            return { ok: false, error: 'Kunci API Groq tidak valid atau sudah dinonaktifkan (401).' };
-          }
-        }
-        return { ok: false, error: lastErr || 'Tidak ada model Groq yang dapat diakses oleh kunci ini.' };
-      }
-      if (apiKey.startsWith('AIza')) {
-        for (const gemModel of ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']) {
-          const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + gemModel + ':generateContent?key=' + encodeURIComponent(apiKey), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents: [{ parts: [{ text: 'OK' }] }] })
-          });
-          if (res.ok) return { ok: true, model: gemModel };
-          if (res.status === 400 || res.status === 403) {
-            const errJson = await res.json().catch(() => ({}));
-            return { ok: false, error: errJson?.error?.message || ('HTTP ' + res.status + ' dari Gemini') };
-          }
-        }
-        return { ok: false, error: 'Kunci Gemini ditolak oleh server.' };
-      }
-      return { ok: false, error: 'Format kunci tidak dikenali. Kunci Groq harus berawalan gsk_ dan Gemini berawalan AIza.' };
-    } catch (err) {
-      return { ok: false, error: 'Koneksi internet terputus: ' + err.message };
-    }
-  }
+  window.addEventListener('online', updateAiStatusHeaderBadge);
+  window.addEventListener('offline', updateAiStatusHeaderBadge);
 
   function appendAiMessage(role, htmlContent) {
     const box = document.getElementById('ai-chat-history');
@@ -9257,9 +9183,9 @@ PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
           if (mName && mName[1]) detectedName = mName[1].replace(/[:(\n].*$/, '').trim();
         }
         // Pola 1: "• 500 gr Tepung Terigu" atau "- 2 butir Telur Ayam"
-        const m1 = plain.match(/^(?:[\•\-\*]|\d+\.)\s*(\d+(?:[\.,]\d+)?)\s*(gr|gram|kg|ml|liter|l|butir|btr|pcs|sdm|sdt)\s+(.+)$/i);
+        const m1 = plain.match(/^(?:[\•\-\*]|\d+\.)\s*(\d+(?:[\.,]\d+)?)\s*(gr|gram|kg|ml|liter|l|butir|btr|pcs)\s+(.+)$/i);
         // Pola 2: "• Tepung Terigu: 500 gr"
-        const m2 = plain.match(/^(?:[\•\-\*]|\d+\.)\s*([^:–\-]{3,40})[:–\-]\s*(\d+(?:[\.,]\d+)?)\s*(gr|gram|kg|ml|liter|l|butir|btr|pcs|sdm|sdt)\b/i);
+        const m2 = plain.match(/^(?:[\•\-\*]|\d+\.)\s*([^:–\-]{3,40})[:–\-]\s*(\d+(?:[\.,]\d+)?)\s*(gr|gram|kg|ml|liter|l|butir|btr|pcs)\b/i);
 
         let rawQty = 0, rawUnit = '', rawName = '';
         if (m1) {
@@ -9281,8 +9207,6 @@ PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
           else if (rawUnit === 'l' || rawUnit === 'liter') { baseUnit = 'ml'; finalQty = rawQty * 1000; }
           else if (rawUnit === 'ml') { baseUnit = 'ml'; }
           else if (rawUnit === 'butir' || rawUnit === 'btr' || rawUnit === 'pcs') { baseUnit = 'pcs'; }
-          else if (rawUnit === 'sdm') { baseUnit = 'gr'; finalQty = rawQty * 12; }
-          else if (rawUnit === 'sdt') { baseUnit = 'gr'; finalQty = rawQty * 4; }
 
           if (rawName.length >= 2 && rawName.length <= 50) {
             parsedIngs.push({
@@ -9335,7 +9259,8 @@ PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
             Produk: <strong>${rName}</strong> (Hasil: <strong>${rYield}</strong> • <strong>${ingCount} Bahan Baku</strong>)<br>
             <em>Bahan yang belum ada di Gudang akan otomatis didaftarkan beserta estimasi harganya.</em>
           </div>
-          <button type="button" class="btn btn-sm" style="background:#2E7D32; color:#FFF; width:100%; font-weight:700; padding:9px 12px;" onclick="importAiRecipePayloadToHpp('${payloadId}', this)">
+        <div style="font-size:.72rem;color:#795548;margin:6px 0">Resep AI belum diuji secara fisik. Harga bahan baru adalah estimasi dan umur simpan harus Anda periksa.</div>
+        <button type="button" class="btn btn-sm" style="background:#2E7D32; color:#FFF; width:100%; font-weight:700; padding:9px 12px;" onclick="importAiRecipePayloadToHpp('${payloadId}', this)">
             ➕ Masukkan "${rName}" ke Resep & HPP Otomatis
           </button>
         </div>
@@ -9345,7 +9270,7 @@ PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
     return htmlOut;
   }
 
-  function importAiRecipePayloadToHpp(payloadId, btnEl) {
+  async function importAiRecipePayloadToHpp(payloadId, btnEl) {
     const rec = window._aiRecipePayloads?.[payloadId];
     if (!rec || !Array.isArray(rec.ingredients) || rec.ingredients.length === 0) {
       alert('Data resep tidak ditemukan.');
@@ -9357,32 +9282,56 @@ PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
       baseName = baseName + ' (AI ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ')';
     }
 
-    const yieldQty = Math.max(1, Number(rec.yieldQty) || 10);
+    const yieldQty = Number(rec.yieldQty);
+    if (!Number.isFinite(yieldQty) || yieldQty < 1 || yieldQty > 100000) { alert('Jumlah hasil resep AI harus antara 1 sampai 100.000.'); return; }
+    if (rec.ingredients.length > 100) { alert('Resep AI melebihi batas 100 bahan. Periksa kembali jawaban AI.'); return; }
     const yieldUnit = String(rec.yieldUnit || 'Pcs').trim() || 'Pcs';
-    const shelfLifeDays = Math.min(365, Math.max(1, Math.round(Number(rec.shelfLifeDays) || 3)));
-    const wastePct = Math.min(50, Math.max(0, Number(rec.wastePct ?? 3)));
-    const targetGrossMargin = Math.min(85, Math.max(10, Number(rec.targetGrossMargin ?? 50)));
+    const shelfLifeDays = Number(rec.shelfLifeDays ?? 3);
+    const wastePct = Number(rec.wastePct ?? 3);
+    const targetGrossMargin = Number(rec.targetGrossMargin ?? 50);
+    if (!Number.isInteger(shelfLifeDays) || shelfLifeDays < 1 || shelfLifeDays > 365) { alert('Umur simpan AI tidak valid. Periksa dan pastikan sendiri umur simpan produk sebelum impor.'); return; }
+    if (!Number.isFinite(wastePct) || wastePct < 0 || wastePct > 50 || !Number.isFinite(targetGrossMargin) || targetGrossMargin < 0 || targetGrossMargin >= 100) { alert('Waste atau target margin dari AI tidak valid. Periksa resep sebelum impor.'); return; }
+
+    const normalizedIngredients = [];
+    for (const rawIng of rec.ingredients) {
+      const ingName = String(rawIng?.name || '').trim().replace(/\s+/g, ' ');
+      const qty = Number(rawIng?.qty);
+      let unit = String(rawIng?.unit || '').toLowerCase().trim();
+      let normalizedQty = qty;
+      if (unit === 'kg' || unit === 'kilogram' || unit === 'kilograms') { unit = 'gr'; normalizedQty *= 1000; }
+      else if (unit === 'gram' || unit === 'grams') unit = 'gr';
+      else if (unit === 'l' || unit === 'liter' || unit === 'litre') { unit = 'ml'; normalizedQty *= 1000; }
+      else if (unit === 'butir' || unit === 'btr' || unit === 'lembar' || unit === 'buah' || unit === 'piece') unit = 'pcs';
+      if (!ingName || ingName.length > 100 || !Number.isFinite(normalizedQty) || normalizedQty <= 0 || normalizedQty > 10000000 || !['gr', 'ml', 'pcs'].includes(unit)) {
+        alert(`Bahan "${ingName || '(tanpa nama)'}" memiliki jumlah atau satuan yang tidak didukung. Resep tidak diimpor.`); return;
+      }
+      const estimate = rawIng.estCostPerUnit === undefined ? null : Number(rawIng.estCostPerUnit);
+      if (estimate !== null && (!Number.isFinite(estimate) || estimate < 0 || estimate > 10000000)) { alert(`Estimasi harga bahan "${ingName}" tidak masuk akal.`); return; }
+      normalizedIngredients.push({ name: ingName, qty: normalizedQty, unit, estCostPerUnit: estimate });
+    }
+    const estimatesNeeded = normalizedIngredients.filter(i => !db.materials.some(m => m.unit === i.unit && m.name.toLowerCase() === i.name.toLowerCase())).length;
+    if (!confirm(`Resep dari AI belum diuji secara fisik. Periksa takaran, hasil, umur simpan (${shelfLifeDays} hari), dan satuannya. ${estimatesNeeded} bahan baru akan menggunakan harga estimasi sampai pembelian aktual dicatat. Lanjutkan memasukkan draft resep ke HPP?`)) return;
 
     let newMaterialsAdded = 0;
     let newRecipeId = uid();
 
-    const ok = commitDatabaseChange(`Auto-Import Resep AI: ${baseName}`, () => {
+    const ok = await commitDatabaseChange(`Auto-Import Resep AI: ${baseName}`, () => {
       const ingredientMap = new Map();
 
-      for (const rawIng of rec.ingredients) {
+      for (const rawIng of normalizedIngredients) {
         const ingName = String(rawIng.name || '').trim().replace(/\s+/g, ' ');
         const qty = Number(rawIng.qty);
-        if (!ingName || !Number.isFinite(qty) || qty <= 0) continue;
+        if (!ingName || !Number.isFinite(qty) || qty <= 0) throw new Error('Takaran bahan tidak valid. Tidak ada perubahan disimpan.');
 
         let u = String(rawIng.unit || 'gr').toLowerCase().trim();
         let normalizedQty = qty;
         if (u === 'kg' || u === 'kilogram') { u = 'gr'; normalizedQty = qty * 1000; }
         else if (u === 'l' || u === 'liter') { u = 'ml'; normalizedQty = qty * 1000; }
         else if (u === 'butir' || u === 'btr' || u === 'lembar' || u === 'buah') { u = 'pcs'; }
-        else if (!['gr', 'ml', 'pcs'].includes(u)) { u = 'gr'; }
+        else if (!['gr', 'ml', 'pcs'].includes(u)) { throw new Error(`Satuan ${u} tidak didukung. Tidak ada perubahan disimpan.`); }
 
         // Cari bahan di Gudang (exact atau sebagian)
-        let mat = db.materials.find(m => m.name.toLowerCase() === ingName.toLowerCase());
+        let mat = db.materials.find(m => m.unit === u && m.name.toLowerCase() === ingName.toLowerCase());
         if (!mat) {
           mat = db.materials.find(m =>
             (m.name.toLowerCase().includes(ingName.toLowerCase()) || ingName.toLowerCase().includes(m.name.toLowerCase())) &&
@@ -9403,7 +9352,8 @@ PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
             costMethod: 'moving_weighted_average',
             stock: 0,
             avgCost: estCost,
-            minStock: u === 'pcs' ? 10 : 500
+            minStock: u === 'pcs' ? 10 : 500,
+            costSource: 'AI_ESTIMATE'
           };
           db.materials.push(mat);
           newMaterialsAdded++;
@@ -9463,26 +9413,12 @@ PANDUAN LENGKAP & SOP APLIKASI CAKE & BAKERY PRENEUR:
     }
   }
 
-  function buildLiveStoreContextSummary() {
-    try {
-      const st = computeAccountingStatements({ start: '', end: '' });
-      const recSummary = (db.recipes || []).slice(0, 10).map(r => {
-        const m = calculateRecipeMetrics(r);
-        return `- ${r.name} (${r.type === 'bundle' ? 'Paket' : 'Satuan'}): HPP Rp ${Math.round(m.unitHpp)}/${r.yieldUnit}, Jual Rp ${Math.round(r.sellPrice)}, Stok: ${getAvailableStockForRecipe(r)} ${r.yieldUnit}`;
-      }).join('\n');
-      const lowMats = (db.materials || []).filter(m => m.stock <= m.minStock).map(m => `${m.name} (sisa ${m.stock} ${m.unit})`).join(', ');
-      return `DATA REAL-TIME TOKO PENGGUNA (${db.storeProfile?.name || 'Toko Bakery'}): Kas=${rp(st.cash)}, Omzet=${rp(st.totalRevenue)}, HPP_Terjual=${rp(st.cogs)}, Beban_Opex=${rp(st.totalOpex)}, Laba_Bersih=${rp(st.netProfit)}, Stok_Gudang=${rp(st.invRaw)}, Stok_Etalase=${rp(st.invFin)}, Antrean_PO=${db.poOrders.length} pesanan, Bahan_Menipis=${lowMats || 'Aman'}\nDaftar Produk:\n${recSummary || 'Belum ada resep terdaftar'}`;
-    } catch (e) {
-      return "Data toko sedang dimuat.";
-    }
-  }
-
   function getQuickChipBoqAnswer(topicCode) {
     if (topicCode === 'CARA_MULAI') {
       return `🧭 <strong>Urutan 5 Langkah Memulai Aplikasi BakeryPreneur:</strong><br><br>
 1️⃣ <strong>Isi Modal Kas Awal:</strong> Buka menu bawah <strong>🛒 Kasir/Dapur</strong> &rarr; pilih tab <strong>💸 Kas/Beban</strong> &rarr; pilih pos <em>"Setoran Modal Awal"</em> agar saldo Kas Anda terisi.<br>
 2️⃣ <strong>Belanja Stok Gudang:</strong> Buka menu <strong>📦 Gudang</strong> &rarr; pilih kategori (Bahan Baku / Kemasan / Pelengkap), isi nama bahan, jumlah kemasan beli, isi per kemasan, dan total harga nota.<br>
-3️⃣ <strong>Buat Resep & Hitung HPP:</strong> Buka menu <strong>🧁 HPP/Paket</strong> &rarr; klik <strong>+ Resep Kue</strong> (atau minta resep di chat AI ini lalu klik tombol <strong>➕ Masukkan ke HPP Otomatis</strong>).<br>
+3️⃣ <strong>Buat Resep & Hitung HPP:</strong> Buka menu <strong>🧁 HPP/Paket</strong> &rarr; klik <strong>+ Resep Kue</strong>. AI online dan auto-resep sementara tidak tersedia.<br>
 4️⃣ <strong>Catat Produksi Dapur:</strong> Buka <strong>🛒 Kasir/Dapur</strong> &rarr; tab <strong>🔥 Produksi</strong> untuk memasak bahan menjadi stok kue matang di etalase.<br>
 5️⃣ <strong>Jualan di Kasir / PO:</strong> Buka tab <strong>🛒 Kasir & PO</strong>, masukkan kue ke keranjang, pilih <em>Ready Stock</em> atau <em>Pre-Order (PO)</em>, lalu cetak/kirim nota ke WhatsApp pelanggan!`;
     }
@@ -9549,146 +9485,6 @@ ${recLines ? `<strong>Evaluasi Margin Produk:</strong><br>${recLines}<br><br>` :
     return null;
   }
 
-  async function callCloudAiProvider(systemInstruction, userText, apiKey) {
-    let lastErrorReason = "";
-
-    // 0. PRIORITAS UTAMA: Cloudflare Worker Proxy (Kunci API aman di server Cloudflare, konsumen tidak perlu setting apa-apa!)
-    if (typeof AI_CLOUDFLARE_WORKER_URL === 'string' && AI_CLOUDFLARE_WORKER_URL.startsWith('https://')) {
-      const controller = new AbortController();
-      const tId = setTimeout(() => controller.abort(), 12000);
-      try {
-        const res = await fetch(AI_CLOUDFLARE_WORKER_URL, {
-          method: 'POST',
-          signal: controller.signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction,
-            userText
-          })
-        });
-        clearTimeout(tId);
-        if (res.ok) {
-          const data = await res.json();
-          const txt = data?.text || data?.reply || data?.choices?.[0]?.message?.content;
-          if (txt) return { text: txt, error: null };
-        }
-      } catch (e) {
-        clearTimeout(tId);
-        lastErrorReason = 'Worker sedang tidak terjangkau';
-      }
-    }
-
-    if (!apiKey) {
-      apiKey = getActiveAiApiKey();
-    }
-    if (!apiKey) {
-      const syncedKey = await syncSharedAiKeyFromSupabase();
-      if (syncedKey) apiKey = syncedKey;
-    }
-
-    // 1. Jika API Key adalah Groq (gsk_...) -> Gunakan Auto-Discovery Model Aktif
-    if (apiKey && apiKey.startsWith('gsk_')) {
-      const candidateModels = await discoverAvailableGroqModels(apiKey);
-      for (const modelName of candidateModels.slice(0, 5)) {
-        const controller = new AbortController();
-        const tId = setTimeout(() => controller.abort(), 7000);
-        try {
-          const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            signal: controller.signal,
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ' + apiKey
-            },
-            body: JSON.stringify({
-              model: modelName,
-              messages: [
-                { role: 'system', content: systemInstruction },
-                { role: 'user', content: userText }
-              ],
-              temperature: 0.5
-            })
-          });
-          clearTimeout(tId);
-          if (res.ok) {
-            const data = await res.json();
-            const txt = data?.choices?.[0]?.message?.content;
-            if (txt) {
-              setCachedGroqModel(modelName);
-              updateAiStatusHeaderBadge();
-              return { text: txt, error: null };
-            }
-          } else {
-            const errJson = await res.json().catch(() => ({}));
-            lastErrorReason = 'Groq (' + modelName + '): ' + (errJson?.error?.message || res.statusText);
-            if (res.status === 401) break;
-          }
-        } catch (e) {
-          clearTimeout(tId);
-          lastErrorReason = 'Koneksi ke Groq gagal: ' + e.message;
-        }
-      }
-    }
-
-    // 2. Jika API Key adalah Google Gemini (AIzaSy...)
-    if (apiKey && apiKey.startsWith('AIza')) {
-      for (const gemModel of ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']) {
-        const controller = new AbortController();
-        const tId = setTimeout(() => controller.abort(), 7000);
-        try {
-          const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + gemModel + ':generateContent?key=' + encodeURIComponent(apiKey);
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            signal: controller.signal,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: systemInstruction + '\n\nPERTANYAAN PENGGUNA: ' + userText }] }]
-            })
-          });
-          clearTimeout(tId);
-          if (res.ok) {
-            const data = await res.json();
-            const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (txt) return { text: txt, error: null };
-          } else {
-            const errJson = await res.json().catch(() => ({}));
-            lastErrorReason = 'Gemini (' + res.status + '): ' + (errJson?.error?.message || res.statusText);
-            if (res.status === 400 || res.status === 403) break;
-          }
-        } catch (e) {
-          clearTimeout(tId);
-          lastErrorReason = 'Koneksi ke Gemini gagal: ' + e.message;
-        }
-      }
-    }
-
-    // 3. Jalur AI Cloud Publik Tanpa Kunci (Pollinations OpenAI)
-    try {
-      const controller2 = new AbortController();
-      const tId2 = setTimeout(() => controller2.abort(), 9000);
-      const res2 = await fetch('https://text.pollinations.ai/openai', {
-        method: 'POST',
-        signal: controller2.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'openai',
-          messages: [
-            { role: 'system', content: systemInstruction },
-            { role: 'user', content: userText }
-          ]
-        })
-      });
-      clearTimeout(tId2);
-      if (res2.ok) {
-        const data2 = await res2.json();
-        const txt2 = data2?.choices?.[0]?.message?.content;
-        if (txt2) return { text: txt2, error: null };
-      }
-    } catch (e) {}
-
-    return { text: null, error: lastErrorReason || 'Kunci API belum dimasukkan atau ditolak server.' };
-  }
-
   function getInstantBakeryKnowledgeReply(rawText) {
     const q = String(rawText || '').toLowerCase().trim();
     if (!q) return null;
@@ -9753,58 +9549,13 @@ Uang kas toko yang Anda ambil untuk keperluan pribadi/rumah tangga (bukan belanj
   }
 
   async function sendQuestionToAiCopilot(userText) {
-    // Akses rahasia khusus Admin untuk membuka pengaturan kunci manual bila diperlukan
-    if (String(userText || '').trim().toLowerCase() === '/admin-ai') {
-      toggleAiApiKeyConfig();
-      showToast('🔑 Panel Konfigurasi Admin AI dibuka.');
-      return;
-    }
-
     appendAiMessage('user', escapeHtml(userText));
-
-    // Cek Kamus Instan & Jawaban Otomatis Lokal terlebih dahulu (0,1 detik, anti gagal!)
     const instantReply = getInstantBakeryKnowledgeReply(userText);
     if (instantReply) {
       appendAiMessage('bot', instantReply);
       return;
     }
-
-    const loadingEl = appendAiMessage('bot', '⏳ <em>Sedang menyiapkan jawaban...</em>');
-    const apiKey = getActiveAiApiKey();
-    const systemInstruction = `Anda adalah Master Chef Bakery, Konsultan Bisnis Kuliner, sekaligus AI Asisten Cerdas untuk aplikasi "Cake & Bakery Preneur".
-Tugas Anda:
-1. Jawab semua pertanyaan pengguna (baik pertanyaan acak, sapaan, resep kue/roti, perhitungan matematika, strategi promosi, maupun cara pakai aplikasi) secara cerdas, relevan, ramah, dan terstruktur dalam Bahasa Indonesia.
-2. ATURAN KHUSUS AUTO-IMPORT RESEP KE HPP:
-   Setiap kali pengguna meminta resep kue/roti/minuman ATAU mengirimkan/menempelkan daftar bahan resep untuk dihitung/dimasukkan ke HPP, Anda WAJIB menuliskan penjelasan resepnya dengan ramah terlebih dahulu, LALU di bagian paling akhir jawaban Anda WAJIB menyertakan blok data JSON persis dengan tag pembuka [AUTO_RECIPE_JSON] dan penutup [/AUTO_RECIPE_JSON] seperti format berikut (tanpa komentar di dalam JSON):
-[AUTO_RECIPE_JSON]
-{"name":"Nama Kue","yieldQty":16,"yieldUnit":"Pcs","shelfLifeDays":3,"wastePct":3,"targetGrossMargin":50,"ingredients":[{"name":"Tepung Terigu Protein Tinggi","qty":500,"unit":"gr","estCostPerUnit":15},{"name":"Gula Pasir","qty":100,"unit":"gr","estCostPerUnit":18},{"name":"Telur Ayam","qty":2,"unit":"pcs","estCostPerUnit":2000},{"name":"Butter / Mentega","qty":75,"unit":"gr","estCostPerUnit":100}]}
-[/AUTO_RECIPE_JSON]
-   Pastikan "unit" bahan HANYA menggunakan "gr", "ml", atau "pcs", dan "estCostPerUnit" adalah perkiraan harga beli pasar di Indonesia per 1 gr / 1 ml / 1 pcs dalam Rupiah.
-
-${APP_BOQ_KNOWLEDGE_BASE}
-
-${buildLiveStoreContextSummary()}`;
-
-    if (navigator.onLine) {
-      const result = await callCloudAiProvider(systemInstruction, userText, apiKey);
-      if (result.text) {
-        if (loadingEl) loadingEl.innerHTML = formatAiTextToHtmlWithRecipeAction(result.text);
-        return;
-      } else {
-        if (loadingEl) {
-          loadingEl.innerHTML = `🙏 <strong>Asisten AI sedang sibuk saat ini.</strong><br>
-Silakan coba kirim pertanyaan Anda beberapa saat lagi.<br><br>
-💡 <em>Sementara menunggu, Anda tetap bisa:</em><br>
-• Menanyakan arti istilah dapur/keuangan (misal: <em>HPP bahan aktual, yield, margin, konsinyasi, FEFO</em>)<br>
-• Membuka <strong>📖 Panduan</strong> di kanan atas untuk petunjuk lengkap step-by-step.`;
-        }
-        return;
-      }
-    }
-
-    if (loadingEl) {
-      loadingEl.innerHTML = `📴 <strong>Perangkat Sedang Offline:</strong> Hubungkan ke internet untuk bertanya bebas ke AI, atau gunakan tombol topik panduan cepat di atas.`;
-    }
+    appendAiMessage('bot', 'ℹ️ AI online sementara belum tersedia sampai autentikasi pembeli siap. Panduan cepat, tur aplikasi, dan seluruh fungsi keuangan lokal tetap dapat digunakan.');
   }
 
   function handleAiChatSubmit(e) {
@@ -9866,7 +9617,7 @@ Silakan coba kirim pertanyaan Anda beberapa saat lagi.<br><br>
     },
     {
       title: "4/6 • Langkah Ketiga: Buat Resep & Hitung HPP Otomatis",
-      body: "Sekarang kita berada di menu <strong>🧁 HPP/Paket</strong>.<br><br>Klik <strong>+ Resep Kue</strong> untuk menghitung modal kue satuan, atau <strong>+ Paket Snackbox/Nampan</strong> untuk membuat paket hampers.<br><br>💡 <strong>Cara Paling Praktis:</strong> Anda juga bisa membuka tombol <strong>🤖 Tanya AI</strong> di kanan bawah, minta resep kue apa saja, lalu klik tombol hijau <strong>➕ Masukkan ke HPP Otomatis</strong>!",
+      body: "Sekarang kita berada di menu <strong>🧁 HPP/Paket</strong>.<br><br>Klik <strong>+ Resep Kue</strong> untuk menghitung modal kue satuan, atau <strong>+ Paket Snackbox/Nampan</strong> untuk membuat paket hampers. AI online dan pembuatan resep otomatis sementara tidak tersedia.",
       action: () => {
         const navBtns = document.querySelectorAll('.bottom-nav .nav-btn');
         if (navBtns[2]) switchTab('hpp', navBtns[2]);
