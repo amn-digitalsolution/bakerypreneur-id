@@ -1,7 +1,7 @@
 {
   "name": "Cake & Bakery Preneur",
   "short_name": "Bakery Preneur",
-  "description": "Sistem Keuangan, Kasir, HPP, Produksi & AI Copilot Bakery",
+  "description": "Sistem Keuangan, Kasir, HPP, Produksi, dan Persediaan Bakery",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#FAF6F0",
