@@ -1,21 +1,21 @@
 {
-  "name": "BakeryCost Pro - Kalkulator HPP & BOP",
-  "short_name": "BakeryCost Pro",
-  "description": "Kalkulator HPP, BOP, dan Harga Jual Khusus UMKM Cake & Bakery",
+  "name": "Cake & Bakery Preneur",
+  "short_name": "Bakery Preneur",
+  "description": "Sistem Keuangan, Kasir, HPP, Produksi & AI Copilot Bakery",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#FDF8F3",
-  "theme_color": "#8B4513",
-  "orientation": "portrait",
+  "background_color": "#FAF6F0",
+  "theme_color": "#4A2C2A",
+  "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "icon-192.png",
+      "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
